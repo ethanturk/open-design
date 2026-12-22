@@ -101,6 +101,13 @@ export interface InstallOptions {
   resolvedRef?: string;
   manifestDigest?: string;
   archiveIntegrity?: string;
+  // Optional personal access token used to authenticate GitHub fetches
+  // (private repos). Never attached to non-GitHub URLs, never logged, never
+  // echoed in events or error messages.
+  githubToken?: string;
+  // Injectable for tests. Production leaves this undefined and uses the
+  // SSRF-guarded fetch (safeExternalFetch).
+  githubTokenFetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
   // Optional runtime-data lockfile path. Daemon routes pass
   // `<OD_DATA_DIR>/od-plugin-lock.json`; tests can point at temp dirs.
   lockfilePath?: string;
@@ -357,7 +364,7 @@ async function* installFromGithubContents(
   contentsUrl: string,
 ): AsyncGenerator<InstallEvent, void, void> {
   if (!candidate.subpath) return;
-  const fetcher = opts.fetcher ?? defaultFetcher;
+  const fetcher = resolveInstallFetcher(opts);
   const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
   const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'od-plugin-github-contents-'));
   const stagingFolder = path.join(tmpRoot, 'plugin');
@@ -525,7 +532,7 @@ async function* installFromArchiveUrl(
   url: string,
   subpath: string | undefined,
 ): AsyncGenerator<InstallEvent, void, void> {
-  const fetcher = opts.fetcher ?? defaultFetcher;
+  const fetcher = resolveInstallFetcher(opts);
   const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
   const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'od-plugin-archive-'));
   try {
@@ -649,6 +656,42 @@ async function* installFromArchiveUrl(
   } finally {
     await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+const GITHUB_HOST_RE = /^(?:api\.github\.com|codeload\.github\.com|github\.com|raw\.githubusercontent\.com)$/i;
+
+function isGitHubUrl(url: string): boolean {
+  try {
+    return GITHUB_HOST_RE.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+// Authenticated fetcher for github: sources. Attaches the token only to
+// GitHub-hosted URLs, and only when a token is configured. Everything else
+// falls back to the plain default fetcher — the token is never sent to an
+// arbitrary URL.
+function makeGitHubAuthFetcher(
+  token: string,
+  fetchImpl: (url: string, init: RequestInit) => Promise<Response> = safeExternalFetch,
+): ArchiveFetcher {
+  return async (url: string) => {
+    const isGithub = isGitHubUrl(url);
+    const response = await fetchImpl(url, isGithub ? { headers: { Authorization: `Bearer ${token}` } } : {});
+    return {
+      ok: response.ok,
+      status: response.status,
+      statusText: response.statusText,
+      body: response.body ? Readable.fromWeb(response.body as never) : null,
+    };
+  };
+}
+
+function resolveInstallFetcher(opts: InstallOptions): ArchiveFetcher {
+  if (opts.fetcher) return opts.fetcher;
+  if (opts.githubToken) return makeGitHubAuthFetcher(opts.githubToken, opts.githubTokenFetchImpl);
+  return defaultFetcher;
 }
 
 async function defaultFetcher(url: string): ReturnType<ArchiveFetcher> {

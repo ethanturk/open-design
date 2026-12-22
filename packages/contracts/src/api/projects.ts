@@ -245,6 +245,11 @@ export interface ProjectMetadata {
   // directly inside the user's folder. Stored as the realpath() result so
   // symlinks can't redirect writes after import time.
   baseDir?: string;
+  // GitHub repo-backed project: marker written by the daemon's managed-clone
+  // pull flow (metadata.baseDir = the managed checkout under
+  // <dataDir>/git-repos/<projectId>). Drives the "Push to GitHub" affordance;
+  // payload is only the repo identity, never the token.
+  gitRepo?: { owner: string; repo: string };
   // Project library location that owns baseDir when the project was created
   // under a configured project location root.
   projectLocationId?: string;

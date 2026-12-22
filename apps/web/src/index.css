@@ -31,5 +31,6 @@
 @import './styles/viewer/plugin-inputs.css';
 @import './styles/viewer/routines.css';
 @import './styles/modal-window-drag.css';
+@import './styles/pull-from-github.css';
 @import './styles/entrance.css';
 @import './styles/home/plugin-marketplace-demo.css';

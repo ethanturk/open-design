@@ -877,6 +877,8 @@ import {
   setLiveArtifactPreviewHeaders,
 } from './live-artifacts/http-helpers.js';
 import { registerConnectorRoutes } from './connectors/routes.js';
+import { registerGitHubCommitRoutes } from './routes/github-commit.js';
+import { registerGitRepoRoutes } from './routes/git-repo.js';
 import { registerActiveContextRoutes } from './routes/active-context.js';
 import { registerAutomationRoutes } from './routes/automation.js';
 import { registerAttributionRoutes } from './routes/attribution.js';
@@ -1223,6 +1225,7 @@ import {
   isApiAuthDisabled,
   isApiTokenMiddlewareEnabled,
 } from './api-token-auth.js';
+import { githubTokenFromEnv } from './github-token.js';
 import { createOpenDesignPublicMetadataService } from './services/open-design-public-metadata.js';
 import { createWhatsNewService } from './services/whats-new.js';
 import { execCommandViaLoginShell } from './services/login-shell.js';
@@ -8897,6 +8900,16 @@ export async function startServer({
     composio: composioConnectorProvider,
   });
 
+  registerGitHubCommitRoutes(app, { sendApiError });
+
+  registerGitRepoRoutes(app, {
+    db,
+    dataDir: RUNTIME_DATA_DIR,
+    sendApiError,
+    fetchProjectCreationWorkspaceDirectory,
+    allowStaticDevWorkspaceContext: process.env.OD_WORKSPACE_CONTEXT_SOURCE?.trim() !== 'vela',
+  });
+
   // Detailed terminal-report activity is local diagnostics, not public health.
   app.get(
     '/api/diagnostics/amr-terminal-reports',
@@ -10109,6 +10122,7 @@ export async function startServer({
           manifestDigest: marketplaceResolution?.manifestDigest ?? basePlugin?.manifestDigest,
           archiveIntegrity: marketplaceResolution?.archiveIntegrity ?? basePlugin?.archiveIntegrity,
           lockfilePath: PLUGIN_LOCKFILE_PATH,
+          githubToken: githubTokenFromEnv(),
           allowReplacePlugin: (pluginId) =>
             allowScopedPluginReplace(installWorkspaceContext, pluginId),
         })) {

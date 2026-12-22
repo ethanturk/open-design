@@ -11,6 +11,9 @@ services:
     environment:
       NODE_ENV: production
       NODE_OPTIONS: ${NODE_OPTIONS:---max-old-space-size=192}
+      PATH: /mnt/host-opencode:/usr/local/bin:/usr/bin:/bin
+      LD_LIBRARY_PATH: /opt/glibc
+      HOME: /tmp/home
       OD_BIND_HOST: 0.0.0.0
       OD_ALLOWED_ORIGINS: ${OPEN_DESIGN_ALLOWED_ORIGINS:-}
       OD_PORT: 7456
@@ -18,16 +21,27 @@ services:
       OD_API_TOKEN: ${OD_API_TOKEN:-}
       OD_DISABLE_API_AUTH: ${OPEN_DESIGN_DISABLE_API_AUTH:-}
       OD_CODEX_SANDBOX: ${OD_CODEX_SANDBOX:-}
+      OD_ALLOWED_INTERNAL_HOSTS: ${OPEN_DESIGN_ALLOWED_INTERNAL_HOSTS:-}
+      OPEN_DESIGN_GITHUB_TOKEN: ${OPEN_DESIGN_GITHUB_TOKEN:-}
     ports:
-      - "127.0.0.1:${OPEN_DESIGN_PORT:-7456}:7456"
+      - "0.0.0.0:${OPEN_DESIGN_PORT:-7456}:7456"
+    extra_hosts:
+      - "litellm.apps.ethanturk.com:192.168.5.203"
     volumes:
+      - ${HOME}/.opencode/bin:/mnt/host-opencode:ro
+      - ${HOME}/.local/bin:/mnt/host-local-bin:ro
       - open_design_data:/app/.od
+      - /usr/lib64/ld-linux-x86-64.so.2:/lib64/ld-linux-x86-64.so.2:ro
+      - /usr/lib/libc.so.6:/opt/glibc/libc.so.6:ro
+      - /usr/lib/libpthread.so.0:/opt/glibc/libpthread.so.0:ro
+      - /usr/lib/libdl.so.2:/opt/glibc/libdl.so.2:ro
+      - /usr/lib/libm.so.6:/opt/glibc/libm.so.6:ro
     read_only: true
     tmpfs:
       - /tmp
     security_opt:
       - no-new-privileges:true
-    mem_limit: ${OPEN_DESIGN_MEM_LIMIT:-384m}
+    mem_limit: ${OPEN_DESIGN_MEM_LIMIT:-2g}
     pids_limit: 256
     healthcheck:
       test:

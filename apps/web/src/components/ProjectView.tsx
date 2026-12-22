@@ -1,4 +1,6 @@
 import { openExternalUrl } from "../providers/registry";
+import { GitHubPushButton } from './GitHubPushButton';
+import { GitHubAttachButton } from './GitHubAttachButton';
 import { homeAutoSendIdentity, stableIdentityDigest, type HomeRequestConcurrencyRejection } from '../runtime/home-auto-send-identity';
 import { withLiveArtifactDeliveries } from '../runtime/live-artifact-delivery';
 import { readAmrRequestConcurrency } from '../runtime/amr-request-concurrency';
@@ -14790,6 +14792,20 @@ export function ProjectView({
       {/* ProjectActionsToolbar removed per 00efdcba — hide finalize-design
           toolbar from project header. Restore from cf1cd9bb if product
           wants the Finalize + Continue-in-CLI buttons back in the chrome. */}
+      {(() => {
+        const meta = project?.metadata as { baseDir?: unknown; gitRepo?: { owner: string; repo: string } } | undefined;
+        const gitRepo = meta?.gitRepo;
+        // Pulled/attached projects: real push button (plan → confirm → PR).
+        if (gitRepo?.owner && gitRepo.repo) {
+          return <GitHubPushButton projectId={project.id} gitRepo={gitRepo} />;
+        }
+        // Folder-imported projects living in a git checkout: let the user
+        // connect the checkout to a repo, then push from it.
+        if (typeof meta?.baseDir === 'string' && meta.baseDir.trim()) {
+          return <GitHubAttachButton projectId={project.id} />;
+        }
+        return null;
+      })()}
       <div
         ref={splitRef}
         className={[

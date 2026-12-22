@@ -1,0 +1,203 @@
+/* Pull a GitHub repo (entry) + Push to GitHub (project chrome). */
+
+.pull-from-github {
+  margin: 8px 12px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-soft, var(--border));
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-panel, var(--bg-subtle));
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pull-from-github__label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-strong, #1d1d1f);
+}
+
+.pull-from-github__row {
+  display: flex;
+  gap: 8px;
+}
+
+.pull-from-github__input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border-soft, var(--border));
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg, #fff);
+  color: var(--text, inherit);
+  font-size: 13px;
+}
+
+.pull-from-github__input::placeholder {
+  color: var(--text-muted, #8a8a8a);
+}
+
+.pull-from-github__input:focus {
+  outline: 2px solid var(--accent-soft, rgba(0, 0, 0, 0.15));
+  outline-offset: 1px;
+}
+
+.pull-from-github__button {
+  flex: 0 0 auto;
+  padding: 7px 14px;
+  border: none;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--accent, #1d1d1f);
+  color: var(--accent-contrast, #fff);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pull-from-github__button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pull-from-github__hint {
+  font-size: 11px;
+  color: var(--text-muted, #8a8a8a);
+  line-height: 1.45;
+}
+
+.pull-from-github__error {
+  font-size: 12px;
+  color: var(--red, #c03232);
+  line-height: 1.4;
+}
+
+.git-push-button__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 12px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-soft, var(--border));
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-panel, var(--bg-subtle));
+  color: var(--text-strong, #1d1d1f);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.git-push-button__trigger:hover,
+.git-push-button__trigger:focus-visible {
+  border-color: var(--accent, #1d1d1f);
+}
+
+.git-push-button__dialog {
+  margin: 4px 12px 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-soft, var(--border));
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-panel, var(--bg-subtle));
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.git-push-button__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+
+.git-push-button__close {
+  background: transparent;
+  border: none;
+  color: var(--text-muted, #8a8a8a);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm, 4px);
+}
+
+.git-push-button__summary,
+.git-push-button__hint {
+  font-size: 12px;
+  color: var(--text, inherit);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.git-push-button__summary code,
+.git-push-button__files code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  background: var(--bg-fill, rgba(0, 0, 0, 0.05));
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.git-push-button__files {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.git-push-button__label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted, #8a8a8a);
+}
+
+.git-push-button__input {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--border-soft, var(--border));
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg, #fff);
+  color: var(--text, inherit);
+  font-size: 13px;
+}
+
+.git-push-button__primary {
+  align-self: flex-start;
+  padding: 7px 14px;
+  border: none;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--accent, #1d1d1f);
+  color: var(--accent-contrast, #fff);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.git-push-button__primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.git-push-button__error,
+.git-push-button__pr {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.git-push-button__error {
+  color: var(--red, #c03232);
+}
+
+.git-push-button__pr {
+  color: var(--green, #1e7a3c);
+}
+
+.git-push-button__pr a {
+  color: var(--accent-strong, #1d1d1f);
+  text-decoration: underline;
+}
