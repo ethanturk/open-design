@@ -2272,6 +2272,7 @@ export const ptBR: Dict = {
   'project.typeAudio': 'Áudio',
   'project.customInstructions': 'Instruções do projeto',
   'project.customInstructionsPlaceholder': 'Instruções para este projeto (injetadas em cada mensagem)…',
+  'project.paneSwitcher': 'Alternar visualização',
   'project.resizeChatPanel': 'Redimensionar painel de chat',
   'project.instructionsActive': 'Ativo — incluído em cada mensagem',
   'project.missing': 'This project has been deleted or no longer exists.',

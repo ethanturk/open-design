@@ -1901,6 +1901,9 @@ export function buildQuestionFormKey(
     : null;
 }
 
+// Keep in step with the `max-width` query in styles/compact.css.
+const COMPACT_VIEWPORT_QUERY = '(max-width: 860px)';
+
 // The split's three grid custom properties are written directly (see
 // `writeProjectSplitLayout` and the `@property` registrations + `.split` /
 // `.split.split-focus` transition rules in shell.css) instead of composing a
@@ -2875,24 +2878,40 @@ export function ProjectView({
   const [liveArtifacts, setLiveArtifacts] = useState<LiveArtifactSummary[]>([]);
   const [liveArtifactEvents, setLiveArtifactEvents] = useState<LiveArtifactEventItem[]>([]);
   const [workspaceFocused, setWorkspaceFocused] = useState(false);
-  // Below 860px the split cannot hold a 345px chat column beside a usable
-  // workspace, so the panes become single-view (see the mobile rules in
-  // shell.css): `workspaceFocused` is the Chat/Preview toggle and the
-  // bottom nav below drives it. Restoring the split when leaving compact
-  // widths keeps desktop behaviour untouched.
+  // At 860px and below the split cannot hold a 345px chat column beside a
+  // usable workspace, so the panes become single-view (styles/compact.css):
+  // `workspaceFocused` is the Chat/Preview toggle, driven by the bottom nav.
+  // The compact pane and the desktop collapse state are remembered separately,
+  // so rotating a large phone across the breakpoint and back keeps its pane.
   const [isCompactViewport, setIsCompactViewport] = useState(
     () => typeof window !== 'undefined'
-      && window.matchMedia('(max-width: 860px)').matches,
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia(COMPACT_VIEWPORT_QUERY).matches,
   );
+  const isCompactViewportRef = useRef(isCompactViewport);
+  const otherLayoutFocusedRef = useRef<boolean | null>(null);
   useEffect(() => {
-    const media = window.matchMedia('(max-width: 860px)');
-    const onChange = (event: MediaQueryListEvent) => {
-      setIsCompactViewport(event.matches);
-      if (!event.matches) setWorkspaceFocused(false);
+    if (typeof window.matchMedia !== 'function') return undefined;
+    const media = window.matchMedia(COMPACT_VIEWPORT_QUERY);
+    const sync = () => {
+      if (media.matches === isCompactViewportRef.current) return;
+      isCompactViewportRef.current = media.matches;
+      setIsCompactViewport(media.matches);
+      // First crossing: compact keeps what was on screen, wide gets the split.
+      const restored = otherLayoutFocusedRef.current
+        ?? (media.matches ? workspaceFocusedRef.current : false);
+      otherLayoutFocusedRef.current = workspaceFocusedRef.current;
+      setWorkspaceFocused(restored);
     };
-    setIsCompactViewport(media.matches);
-    media.addEventListener('change', onChange);
-    return () => media.removeEventListener('change', onChange);
+    sync();
+    media.addEventListener?.('change', sync);
+    return () => media.removeEventListener?.('change', sync);
+  }, []);
+  // A tap in chat that targets the workspace must bring it on screen when only
+  // one pane is visible. Automatic opens deliberately do not call this: they
+  // must not pull the user away from the chat they are reading.
+  const revealWorkspaceOnCompact = useCallback(() => {
+    if (isCompactViewportRef.current) setWorkspaceFocused(true);
   }, []);
   // Read by `renderPreferredChatPanelWidth` instead of closing over
   // `workspaceFocused` directly, so that callback's identity (and therefore
@@ -4389,6 +4408,7 @@ export function ProjectView({
   const sharedNonOwnerChatDefaultAppliedRef = useRef<string | null>(null);
   useEffect(() => {
     setWorkspaceFocused(false);
+    otherLayoutFocusedRef.current = null;
     sharedNonOwnerChatDefaultAppliedRef.current = null;
   }, [project.id]);
 
@@ -5269,6 +5289,13 @@ export function ProjectView({
     lastHostRequestedOpenRef.current = name;
     setOpenRequest({ name, nonce: Date.now() });
   }, []);
+
+  // User-initiated opens from the chat column (file links, artifact cards).
+  const openFileFromChat = useCallback((name: string) => {
+    if (!name) return;
+    requestOpenFile(name);
+    revealWorkspaceOnCompact();
+  }, [requestOpenFile, revealWorkspaceOnCompact]);
 
   /**
    * Open a finished turn's artifacts together, with `focused` selected.
@@ -6215,9 +6242,10 @@ export function ProjectView({
         nonce,
         attentionAction: 'download-page',
       });
+      revealWorkspaceOnCompact();
       return { ok: true, action: 'opened' };
     },
-    [currentProject.metadata?.brandSourceUrl, t],
+    [currentProject.metadata?.brandSourceUrl, revealWorkspaceOnCompact, t],
   );
 
   // Identity for host-authored chat messages (the brand browser-assist prompt
@@ -13488,14 +13516,14 @@ export function ProjectView({
   // driven by ChatPane's composer ref, so ProjectView no longer wires them here.
   const handleArtifactShare = useCallback(
     (fileName: string, anchorId?: string) => {
-      requestOpenFile(fileName);
+      openFileFromChat(fileName);
       setShareRequest((previous) => ({
         name: fileName,
         nonce: nextShareRequestNonce(previous?.nonce, Date.now()),
         ...(anchorId ? { anchorId } : {}),
       }));
     },
-    [requestOpenFile],
+    [openFileFromChat],
   );
   // Mirrors share, but opens the workspace's Download/Export menu (PDF / image /
   // zip / standalone HTML / save-as-template) instead of a bare file download.
@@ -13507,10 +13535,10 @@ export function ProjectView({
    */
   const handleArtifactDownload = useCallback(
     (fileName: string, anchorId?: string) => {
-      requestOpenFile(fileName);
+      openFileFromChat(fileName);
       setDownloadRequest({ name: fileName, nonce: Date.now(), ...(anchorId ? { anchorId } : {}) });
     },
-    [requestOpenFile],
+    [openFileFromChat],
   );
 
   const handleBrowserUsePrompt = useCallback((text: string) => {
@@ -15025,7 +15053,7 @@ export function ProjectView({
               onUpdateQueuedSend={updateQueuedChatSend}
               onReorderQueuedSends={reorderCurrentConversationQueuedChatSends}
               onSendQueuedNow={sendQueuedChatSendNow}
-              onRequestOpenFile={requestOpenFile}
+              onRequestOpenFile={openFileFromChat}
               onRequestPluginDetails={handleOpenContextPluginDetails}
               onRequestDesignSystemDetails={handleOpenContextDesignSystemDetails}
               onRequestPluginFolderAgentAction={handlePluginFolderAgentAction}
@@ -15398,7 +15426,7 @@ export function ProjectView({
           conversationId={activeConversationId}
         />
         {isCompactViewport ? (
-          <nav className="mobile-pane-nav">
+          <nav className="mobile-pane-nav" aria-label={t('project.paneSwitcher')}>
             <button
               type="button"
               className="mobile-pane-nav__btn"
@@ -15406,7 +15434,7 @@ export function ProjectView({
               onClick={() => setWorkspaceFocused(false)}
             >
               <Icon name="panel-left" size={18} />
-              <span>Chat</span>
+              <span>{t('chat.tabChat')}</span>
             </button>
             <button
               type="button"
@@ -15528,7 +15556,7 @@ export function ProjectView({
             brandName={brandReadyPrompt.brandName}
             workspaceOffsetPx={workspaceFocused ? 0 : splitLeftPanelWidth + SPLIT_RESIZE_HANDLE_WIDTH}
             onPreview={() => {
-              requestOpenFile(DESIGN_SYSTEM_TAB);
+              openFileFromChat(DESIGN_SYSTEM_TAB);
               setProjectActionsToast({
                 message: t('project.brandReadyPreviewOpened'),
                 details: null,

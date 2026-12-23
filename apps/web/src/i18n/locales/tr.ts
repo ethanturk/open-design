@@ -2272,6 +2272,7 @@ export const tr: Dict = {
   'project.typeAudio': 'Ses',
   'project.customInstructions': 'Proje talimatları',
   'project.customInstructionsPlaceholder': 'Bu proje için talimatlar (her mesajda eklenir)…',
+  'project.paneSwitcher': 'Görünümü değiştir',
   'project.resizeChatPanel': 'Sohbet panelini yeniden boyutlandır',
   'project.instructionsActive': 'Etkin — her mesaja eklenir',
   'project.missing': 'This project has been deleted or no longer exists.',

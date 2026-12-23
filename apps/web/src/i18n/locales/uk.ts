@@ -2272,6 +2272,7 @@ export const uk: Dict = {
   'project.typeAudio': 'Аудіо',
   'project.customInstructions': 'Інструкції проєкту',
   'project.customInstructionsPlaceholder': 'Інструкції для цього проєкту (додаються до кожного повідомлення)…',
+  'project.paneSwitcher': 'Перемкнути вигляд',
   'project.resizeChatPanel': 'Змінити розмір панелі чату',
   'project.instructionsActive': 'Активно — додається до кожного повідомлення',
   'project.missing': 'This project has been deleted or no longer exists.',

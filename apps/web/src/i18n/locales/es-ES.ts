@@ -2283,6 +2283,7 @@ export const esES: Dict = {
   'project.typeAudio': 'Audio',
   'project.customInstructions': 'Instrucciones del proyecto',
   'project.customInstructionsPlaceholder': 'Instrucciones para este proyecto (se inyectan en cada mensaje)…',
+  'project.paneSwitcher': 'Cambiar de vista',
   'project.resizeChatPanel': 'Redimensionar panel de chat',
   'project.instructionsActive': 'Activo: se incluye en cada mensaje',
   'project.missing': 'This project has been deleted or no longer exists.',

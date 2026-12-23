@@ -2272,6 +2272,7 @@ export const hu: Dict = {
   'project.typeAudio': 'Hang',
   'project.customInstructions': 'Projektutasítások',
   'project.customInstructionsPlaceholder': 'Utasítások ehhez a projekthez (minden üzenetbe beillesztve)…',
+  'project.paneSwitcher': 'Nézetváltás',
   'project.resizeChatPanel': 'Csevegőpanel átméretezése',
   'project.instructionsActive': 'Aktív – minden üzenethez hozzáadva',
   'project.missing': 'This project has been deleted or no longer exists.',

@@ -34,6 +34,14 @@ describe('resolveProjectSplitLayout', () => {
     expect(resolveProjectSplitLayout(1900, saved).chatPanelWidth).toBe(380);
   });
 
+  it('caps the default chat column at tablet widths but keeps a saved width', () => {
+    const unsaved = { width: DEFAULT_CHAT_PANEL_WIDTH, customized: false };
+    expect(resolveProjectSplitLayout(950, unsaved).chatPanelWidth).toBe(360);
+    expect(resolveProjectSplitLayout(1023, unsaved).chatPanelWidth).toBe(360);
+    expect(resolveProjectSplitLayout(1024, unsaved).chatPanelWidth).toBe(510);
+    expect(resolveProjectSplitLayout(950, { width: 420, customized: true }).chatPanelWidth).toBe(420);
+  });
+
   it('clamps a saved width the container cannot fit', () => {
     const layout = resolveProjectSplitLayout(900, { width: 700, customized: true });
     // 900 - 4 handle - 400 workspace floor = 496.

@@ -2272,6 +2272,7 @@ export const ru: Dict = {
   'project.typeAudio': 'Аудио',
   'project.customInstructions': 'Инструкции проекта',
   'project.customInstructionsPlaceholder': 'Инструкции для этого проекта (добавляются к каждому сообщению)…',
+  'project.paneSwitcher': 'Переключить вид',
   'project.resizeChatPanel': 'Изменить размер панели чата',
   'project.instructionsActive': 'Активно — добавляется в каждое сообщение',
   'project.missing': 'Этот проект удален или больше не существует.',

@@ -1,0 +1,166 @@
+/* Compact / mobile overrides (<= 860px).
+   Imported last in app/layout.tsx: most rules below only win because they come
+   after the component stylesheets, so keep it last and match (or exceed) the
+   specificity of the rule being overridden. The breakpoint is mirrored by
+   COMPACT_VIEWPORT_QUERY in ProjectView.tsx. */
+
+/* `viewport-fit: cover` lets the page paint under a landscape notch at any
+   width, so the shell insets itself; both values are 0 everywhere else. */
+.workspace-shell {
+  box-sizing: border-box;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+@media (max-width: 860px) {
+  .app,
+  .workspace-shell {
+    height: 100dvh;
+  }
+
+  /* -- Single pane: `.split-focus` toggles Chat <-> Preview -------------- */
+  .split {
+    /* 1px border + 8px padding + 44px buttons + 8px padding. The nav takes its
+       height from this, so the space reserved for it cannot drift. */
+    --mobile-pane-nav-height: calc(61px + env(safe-area-inset-bottom, 0px));
+    box-sizing: border-box;
+    grid-template-columns: minmax(0, 1fr) 0 0;
+    padding-bottom: var(--mobile-pane-nav-height);
+  }
+  .split,
+  .split.split-focus {
+    transition: none;
+  }
+  .split.split-focus {
+    grid-template-columns: 0 0 minmax(0, 1fr);
+  }
+  /* The floating comments sheet belongs to Preview; over Chat it would cover
+     the composer. It stays mounted, so returning to Preview restores it. */
+  .split:not(.split-focus) > .workspace,
+  .split:not(.split-focus) > .comment-float-host,
+  .split > .split-resize-handle,
+  .split .split-chat-collapse {
+    display: none;
+  }
+  .app .split:not(.split-focus) .split-chat-slot {
+    padding-right: 8px;
+  }
+  .mobile-pane-nav {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 55;
+    box-sizing: border-box;
+    height: var(--mobile-pane-nav-height);
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px max(12px, env(safe-area-inset-right, 0px)) 0
+      max(12px, env(safe-area-inset-left, 0px));
+    background: var(--bg-panel);
+    border-top: 1px solid var(--border);
+  }
+  .mobile-pane-nav__btn {
+    flex: 1 1 0;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg);
+    color: var(--text-muted);
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .mobile-pane-nav__btn[aria-pressed='true'] {
+    background: var(--bg-subtle);
+    color: var(--text-strong);
+    border-color: var(--border-strong);
+  }
+
+  /* -- Comments: bottom sheet above the nav ------------------------------ */
+  .comment-float-host {
+    top: auto;
+    right: max(12px, env(safe-area-inset-right, 0px));
+    left: max(12px, env(safe-area-inset-left, 0px));
+    bottom: calc(var(--mobile-pane-nav-height) + 12px);
+    width: auto;
+    max-height: 60dvh;
+  }
+  .split:has(> .comment-float-host:not(:empty)) .viewer-body {
+    padding-right: 0;
+  }
+
+  /* -- Composer ---------------------------------------------------------- */
+  /* iOS zooms the page when focused text is smaller than 16px. The placeholder
+     and its carousel overlay the editor, so they share its size. */
+  .composer-input-editor [contenteditable='true'],
+  .composer-input-editor .composer-editable,
+  .chat-composer-fixed-layer .composer-input-editor [contenteditable='true'],
+  .chat-composer-fixed-layer .composer-input-editor .composer-editable,
+  .chat-composer-fixed-layer .composer-input-placeholder,
+  .chat-composer-fixed-layer .composer-input-wrap .home-hero__carousel,
+  input[type='text'],
+  input[type='search'] {
+    font-size: 16px;
+  }
+  .chat-composer-fixed-layer .composer-row .icon-btn,
+  .chat-composer-fixed-layer .composer-row .composer-send {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* -- Transcript and viewer --------------------------------------------- */
+  .chat pre {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  /* Wrap, never scroll: any `overflow` here clips the menus that drop out of
+     this bar, including the overflow menu holding most tools on a phone. */
+  .viewer-toolbar {
+    flex-wrap: wrap;
+  }
+  .viewer-toolbar .icon-only,
+  .viewer-toolbar-more > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .viewer .present-exit-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* -- Dialogs become bottom sheets -------------------------------------- */
+  .modal-backdrop,
+  .plugin-details-modal-backdrop,
+  .ds-modal-backdrop,
+  .new-project-modal-backdrop,
+  .automation-modal-backdrop,
+  .use-everywhere-modal-backdrop {
+    align-items: flex-end;
+    justify-content: stretch;
+    padding: 0;
+  }
+  .modal-backdrop > .modal,
+  .plugin-details-modal,
+  .ds-modal:not(.ds-modal-fullscreen),
+  .new-project-modal,
+  .automation-modal,
+  .use-everywhere-modal {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    max-height: 88dvh;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    /* Backgrounds paint under a transparent border, so this clears the home
+       indicator without overriding each dialog's own padding. */
+    border-bottom: env(safe-area-inset-bottom, 0px) solid transparent;
+  }
+  /* Preview dialogs size their iframe from the sheet, so give them a height. */
+  .ds-modal:not(.ds-modal-fullscreen) {
+    height: 88dvh;
+  }
+}

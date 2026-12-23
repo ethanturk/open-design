@@ -20,6 +20,8 @@ out/
 # the agent's CWD), and artifacts/ (one-off renders). Never commit.
 .od
 .od-e2e
+# Device shells the daemon stages into a project's cwd.
+.od-frames/
 test-results
 playwright-report
 e2e/.od-data
