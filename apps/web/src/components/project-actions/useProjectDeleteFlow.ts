@@ -39,9 +39,16 @@ export function useProjectDeleteFlow(input: {
   const [failed, setFailed] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const accountGeneration = currentWorkspaceAccountGeneration();
-  const { history, status } = useProjectShareHistoryState(target && workspaceContext ? target.id : undefined, workspaceContext, 'delete-confirmation');
-  const shareReadStatus = target && !workspaceContext ? 'error' : status;
-  const activeShareCount = history ? history.publications.filter(publication => publication.status === 'active').length : null;
+  // A workspaceless daemon (local, no OpenDesign Cloud) has no cloud identity
+  // and no ability to publish, so nothing can be shared. There is no share
+  // state to wait for: treating the gate as satisfied lets the delete proceed,
+  // while a workspace-backed read still must settle before any delete.
+  const workspaceless = target != null && !workspaceContext;
+  const { history, status } = useProjectShareHistoryState(workspaceless ? undefined : (target ? target.id : undefined), workspaceContext, 'delete-confirmation');
+  const shareReadStatus = workspaceless ? 'ready' : status;
+  const activeShareCount = workspaceless
+    ? 0
+    : history ? history.publications.filter(publication => publication.status === 'active').length : null;
 
   const request = useCallback((project: Project) => {
     setFailed(false);

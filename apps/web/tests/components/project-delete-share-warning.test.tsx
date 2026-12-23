@@ -91,3 +91,20 @@ it('canceling ignores a late history response and never deletes', async () => {
   expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(remove).not.toHaveBeenCalled();
 });
+
+function WorkspacelessHarness() {
+  const flow = useProjectDeleteFlow({ onDelete: remove, analyticsPage: 'home', workspaceContext: null });
+  return <><button onClick={() => flow.request(project)}>Request delete</button>{flow.target ? <ProjectDeleteConfirmDialog projectName={flow.target.name} activeShareCount={flow.activeShareCount} shareReadStatus={flow.shareReadStatus} pending={flow.pending} failed={flow.failed} onCancel={flow.cancel} onConfirm={() => void flow.commit()} /> : null}</>;
+}
+
+it('deletes without a share-state read when the daemon has no workspace', async () => {
+  render(<WorkspacelessHarness />);
+  fireEvent.click(screen.getByText('Request delete'));
+  expect(request).not.toHaveBeenCalled();
+  expect(screen.getByRole('alertdialog')).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByTestId('project-delete-confirm-accept')).toBeEnabled();
+  fireEvent.click(screen.getByTestId('project-delete-confirm-accept'));
+  await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith('project'));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+});
