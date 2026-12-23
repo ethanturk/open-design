@@ -22,6 +22,12 @@ import {
   splitDerivedSkillId,
   updateUserSkill,
 } from '../skills.js';
+import {
+  deleteGlobalSkill,
+  importGlobalSkill,
+  listGlobalSkills,
+  updateGlobalSkill,
+} from '../global-skills.js';
 import { workspaceTeamSkillBindingResourceId } from '../skills/workspace-team-binding.js';
 import { parseFrontmatter } from '../design-systems/frontmatter.js';
 import {
@@ -125,6 +131,7 @@ export function registerStaticResourceRoutes(app: Express, ctx: RegisterStaticRe
     USER_DESIGN_TEMPLATES_DIR,
     SKILLS_DIR,
     USER_SKILLS_DIR,
+    GLOBAL_SKILLS_DIR,
     PROMPT_TEMPLATES_DIR,
     BUNDLED_PETS_DIR,
   } = ctx.paths;
@@ -1225,6 +1232,164 @@ export function registerStaticResourceRoutes(app: Express, ctx: RegisterStaticRe
       res.json({ ok: true });
     } catch (err: any) {
       res.status(500).json({ error: String(err) });
+    }
+  });
+
+  // ── Global skills (always-on, daemon-owned) ────────────────────────
+  // Global skills are injected into every project's agent system prompt.
+  // They are never project-bound and never workspace-scoped: the root is
+  // daemon-owned under `<runtimeData>/global-skills/`. A missing root (a
+  // partial route fixture) degrades to an empty catalog for list routes and
+  // to a clear 500 for mutations.
+  const GLOBAL_SKILLS_ROOT = typeof GLOBAL_SKILLS_DIR === 'string' && GLOBAL_SKILLS_DIR.length > 0
+    ? GLOBAL_SKILLS_DIR
+    : null;
+
+  app.get('/api/global-skills', async (req, res) => {
+    if (!requireLocalOrigin(req, res)) return;
+    if (!GLOBAL_SKILLS_ROOT) {
+      return res.json({ skills: [] });
+    }
+    try {
+      const skills = await listGlobalSkills(GLOBAL_SKILLS_ROOT);
+      res.json({
+        skills: skills.map(({ body, dir: _dir, ...rest }) => ({
+          ...rest,
+          hasBody: typeof body === 'string' && body.length > 0,
+        })),
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: String(err) });
+    }
+  });
+
+  app.get('/api/global-skills/:id', async (req, res) => {
+    if (!requireLocalOrigin(req, res)) return;
+    if (!GLOBAL_SKILLS_ROOT) {
+      return sendApiError(res, 500, 'INTERNAL_ERROR', 'global skills root not configured');
+    }
+    try {
+      const skills = await listGlobalSkills(GLOBAL_SKILLS_ROOT);
+      const skill = findSkillById(skills, req.params.id);
+      if (!skill) return sendApiError(res, 404, 'NOT_FOUND', 'skill not found');
+      const { dir: _dir, ...serializable } = skill;
+      res.json(serializable);
+    } catch (err: any) {
+      sendApiError(res, 500, 'INTERNAL_ERROR', String(err));
+    }
+  });
+
+  app.post('/api/global-skills', async (req, res) => {
+    if (!requireLocalOrigin(req, res)) return;
+    if (!GLOBAL_SKILLS_ROOT) {
+      return sendApiError(res, 500, 'INTERNAL_ERROR', 'global skills root not configured');
+    }
+    try {
+      const result = await importGlobalSkill(GLOBAL_SKILLS_ROOT, req.body || {});
+      const skills = await listGlobalSkills(GLOBAL_SKILLS_ROOT);
+      const skill = findSkillById(skills, result.id);
+      if (!skill) {
+        return sendApiError(
+          res,
+          500,
+          'INTERNAL_ERROR',
+          'imported global skill was not found in catalog',
+        );
+      }
+      const { dir: _dir, body: _body, ...serializable } = skill;
+      res.status(201).json({
+        skill: {
+          ...serializable,
+          hasBody: typeof skill.body === 'string' && skill.body.length > 0,
+        },
+      });
+    } catch (err: any) {
+      if (err instanceof SkillImportError) {
+        const status = err.code === 'NOT_FOUND' ? 404 : err.code === 'BAD_REQUEST' ? 400 : 500;
+        return sendApiError(res, status, err.code, err.message);
+      }
+      sendApiError(res, 500, 'INTERNAL_ERROR', String(err));
+    }
+  });
+
+  app.put('/api/global-skills/:id', async (req, res) => {
+    if (!requireLocalOrigin(req, res)) return;
+    if (!GLOBAL_SKILLS_ROOT) {
+      return sendApiError(res, 500, 'INTERNAL_ERROR', 'global skills root not configured');
+    }
+    try {
+      const skills = await listGlobalSkills(GLOBAL_SKILLS_ROOT);
+      const skill = findSkillById(skills, req.params.id);
+      if (!skill) {
+        return sendApiError(res, 404, 'NOT_FOUND', 'skill not found');
+      }
+      const result = await updateGlobalSkill(GLOBAL_SKILLS_ROOT, {
+        ...(req.body || {}),
+        name: typeof req.body?.name === 'string' && req.body.name.trim().length > 0 ? req.body.name : skill.name,
+      });
+      const next = await listGlobalSkills(GLOBAL_SKILLS_ROOT);
+      const updated = findSkillById(next, result.id);
+      if (!updated) {
+        return sendApiError(
+          res,
+          500,
+          'INTERNAL_ERROR',
+          'updated global skill was not found in catalog',
+        );
+      }
+      const { dir: _dir, body: _body, ...serializable } = updated;
+      res.json({
+        skill: {
+          ...serializable,
+          hasBody: typeof updated.body === 'string' && updated.body.length > 0,
+        },
+      });
+    } catch (err: any) {
+      if (err instanceof SkillImportError) {
+        const status = err.code === 'NOT_FOUND' ? 404 : err.code === 'BAD_REQUEST' ? 400 : 500;
+        return sendApiError(res, status, err.code, err.message);
+      }
+      sendApiError(res, 500, 'INTERNAL_ERROR', String(err));
+    }
+  });
+
+  app.delete('/api/global-skills/:id', async (req, res) => {
+    if (!requireLocalOrigin(req, res)) return;
+    if (!GLOBAL_SKILLS_ROOT) {
+      return sendApiError(res, 500, 'INTERNAL_ERROR', 'global skills root not configured');
+    }
+    try {
+      const skills = await listGlobalSkills(GLOBAL_SKILLS_ROOT);
+      const skill = findSkillById(skills, req.params.id);
+      if (!skill) {
+        return sendApiError(res, 404, 'NOT_FOUND', 'skill not found');
+      }
+      await deleteGlobalSkill(GLOBAL_SKILLS_ROOT, skill.id);
+      res.json({ ok: true });
+    } catch (err: any) {
+      if (err instanceof SkillImportError) {
+        const status = err.code === 'NOT_FOUND' ? 404 : err.code === 'BAD_REQUEST' ? 400 : 500;
+        return sendApiError(res, status, err.code, err.message);
+      }
+      sendApiError(res, 500, 'INTERNAL_ERROR', String(err));
+    }
+  });
+
+  app.get('/api/global-skills/:id/files', async (req, res) => {
+    if (!requireLocalOrigin(req, res)) return;
+    if (!GLOBAL_SKILLS_ROOT) {
+      return sendApiError(res, 500, 'INTERNAL_ERROR', 'global skills root not configured');
+    }
+    try {
+      const skills = await listGlobalSkills(GLOBAL_SKILLS_ROOT);
+      const skill = findSkillById(skills, req.params.id);
+      if (!skill) {
+        return sendApiError(res, 404, 'NOT_FOUND', 'skill not found');
+      }
+      const files = await listSkillFiles(skill.dir);
+      res.json({ files });
+    } catch (err: any) {
+      sendApiError(res, 500, 'INTERNAL_ERROR', String(err));
     }
   });
 

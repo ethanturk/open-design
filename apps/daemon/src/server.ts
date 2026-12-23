@@ -338,6 +338,7 @@ import {
   resolveSkillId,
   splitDerivedSkillId,
 } from './skills.js';
+import { listGlobalSkills } from './global-skills.js';
 import { resolveSkillCatalogScope } from './skill-catalog-scope.js';
 import {
   activateWorkspaceTeamSkillIfStillShared,
@@ -1475,6 +1476,7 @@ const ARTIFACTS_DIR = path.join(RUNTIME_DATA_DIR, 'artifacts');
 const CRITIQUE_ARTIFACTS_DIR = path.join(RUNTIME_DATA_DIR, 'critique-artifacts');
 const PROJECTS_DIR = path.join(RUNTIME_DATA_DIR, 'projects');
 const USER_SKILLS_DIR = path.join(RUNTIME_DATA_DIR, 'skills');
+const GLOBAL_SKILLS_DIR = path.join(RUNTIME_DATA_DIR, 'global-skills');
 const USER_DESIGN_SYSTEMS_DIR = path.join(RUNTIME_DATA_DIR, 'design-systems');
 // Brand metadata (brand.json + meta.json per brand) lives here; each brand
 // also registers a `user:<id>` design system under USER_DESIGN_SYSTEMS_DIR.
@@ -8774,6 +8776,7 @@ export async function startServer({
     CRAFT_DIR,
     SKILLS_DIR,
     USER_SKILLS_DIR,
+    GLOBAL_SKILLS_DIR,
     SKILL_ROOTS,
     PROMPT_TEMPLATES_DIR,
     BUNDLED_PETS_DIR,
@@ -10697,6 +10700,15 @@ export async function startServer({
         : listAllSkillLikeEntries();
       return await allSkillsPromise;
     };
+    // Always-on global skills. Separate from the per-run project skill by
+    // construction: they are injected as their own "## Global skills"
+    // section ahead of the active project skill, never shadowed by it, and
+    // never listed in the project-skill catalog.
+    let allGlobalSkillsPromise: Promise<any[]> | null = null;
+    const loadGlobalSkills = async () => {
+      allGlobalSkillsPromise ??= listGlobalSkills(GLOBAL_SKILLS_DIR).catch(() => []);
+      return await allGlobalSkillsPromise;
+    };
 
     // Per-turn skills picked via the composer's @-mention popover. They
     // never persist on the project — we just append their bodies after the
@@ -10887,6 +10899,29 @@ export async function startServer({
           `[plugins] pluginSkillBody load failed: ${err?.message ?? err}`,
         );
       }
+    }
+
+    // ── Global skills (always-on) ─────────────────────────────────────
+    // Injected as a dedicated section ahead of the project skill so their
+    // bodies stay authoritative regardless of the project's bound skill,
+    // ad-hoc skills, or plugin-local skill bodies. Dirs are registered so
+    // the cwd staging loop stages each global skill's side files exactly the
+    // way a project skill is staged.
+    let globalSkillBody = '';
+    try {
+      const globalSkills = await loadGlobalSkills();
+      if (globalSkills.length > 0) {
+        const blocks: string[] = [];
+        for (const g of globalSkills) {
+          const gBody = (typeof g?.body === 'string' ? g.body : '').trim();
+          if (!gBody) continue;
+          blocks.push(`## Global skill — ${g?.name || g?.id || 'global'}\n\n${gBody}`);
+          if (typeof g?.dir === 'string' && g.dir.length > 0) registerSkillDir(g.dir);
+        }
+        if (blocks.length > 0) globalSkillBody = blocks.join('\n\n---\n\n');
+      }
+    } catch (err) {
+      console.warn('[global-skills] load failed:', err instanceof Error ? err.message : String(err));
     }
 
     let craftBody;
@@ -11232,6 +11267,7 @@ export async function startServer({
     const defaultSystemPromptInputs = {
       agentId,
       skillBody,
+      globalSkillBody: globalSkillBody && globalSkillBody.length > 0 ? globalSkillBody : undefined,
       skillName,
       skillMode,
       skillModes: skillModes.size > 0 ? Array.from(skillModes) : undefined,

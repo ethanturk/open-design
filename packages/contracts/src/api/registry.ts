@@ -199,7 +199,7 @@ export interface AmrModelsResponse {
   remoteError?: string;
 }
 
-export type SkillSource = 'built-in' | 'user';
+export type SkillSource = 'built-in' | 'user' | 'global';
 
 export interface SkillSummary {
   id: string;
@@ -228,7 +228,9 @@ export interface SkillSummary {
   // Origin of the skill: 'built-in' lives under the repo's `skills/`
   // directory and cannot be deleted from the UI; 'user' lives under
   // `<runtimeData>/user-skills/` and is fully owned by the user (delete
-  // / re-import allowed). New `import` endpoint always tags `user`.
+  // / re-import allowed); 'global' lives under `<runtimeData>/global-skills/`
+  // and is injected into every project's agent system prompt. New `import`
+  // endpoints always tag 'user' / 'global' depending on which root they target.
   source?: SkillSource;
   previewType: string;
   designSystemRequired: boolean;

@@ -5039,7 +5039,9 @@ function AppInner() {
           const proj = projectsRef.current.find((p) => p.id === entry.projectId);
           if (!proj) return false;
           if (affectedSkillId) return proj.skillId === affectedSkillId;
-          return proj.skillId != null;
+          // No specific skill affected — global skill changed, so every
+          // project's effective system prompt changes. Evict everything.
+          return true;
         },
         { includeActive: true },
       );

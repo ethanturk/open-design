@@ -661,6 +661,115 @@ export async function fetchSkill(
   }
 }
 
+// ── Global skills (always-on, daemon-owned) ─────────────────────────────
+// Injected into every project's agent system prompt. Kept separate from
+// the project-skill catalog (/api/skills) on purpose: global skills must
+// never appear in the project gallery or tab.
+export async function fetchGlobalSkills(): Promise<SkillSummary[]> {
+  try {
+    const resp = await fetch('/api/global-skills');
+    if (!resp.ok) return [];
+    const json = (await resp.json()) as { skills: SkillSummary[] };
+    return Array.isArray(json.skills) ? json.skills : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchGlobalSkill(id: string): Promise<SkillDetail | null> {
+  try {
+    const resp = await fetch(`/api/global-skills/${encodeURIComponent(id)}`);
+    if (!resp.ok) return null;
+    return (await resp.json()) as SkillDetail;
+  } catch {
+    return null;
+  }
+}
+
+export async function importGlobalSkill(
+  input: SkillImportInput,
+): Promise<{ skill: SkillSummary } | { error: SkillImportError }> {
+  try {
+    const resp = await fetch('/api/global-skills', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!resp.ok) {
+      return { error: await readSkillOperationError(resp) };
+    }
+    return (await resp.json()) as { skill: SkillSummary };
+  } catch (err) {
+    return {
+      error: {
+        code: 'network_error',
+        message: err instanceof Error ? err.message : 'network error',
+      },
+    };
+  }
+}
+
+export async function updateGlobalSkill(
+  id: string,
+  input: SkillUpdateInput,
+): Promise<{ skill: SkillSummary } | { error: SkillImportError }> {
+  try {
+    const resp = await fetch(`/api/global-skills/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!resp.ok) {
+      const payload = (await resp.json().catch(() => null)) as
+        | { error?: SkillImportError }
+        | null;
+      return {
+        error: {
+          code: payload?.error?.code,
+          message: payload?.error?.message ?? `Update failed (${resp.status}).`,
+        },
+      };
+    }
+    return (await resp.json()) as { skill: SkillSummary };
+  } catch (err) {
+    return {
+      error: {
+        code: 'network_error',
+        message: err instanceof Error ? err.message : 'network error',
+      },
+    };
+  }
+}
+
+export async function deleteGlobalSkill(
+  id: string,
+): Promise<{ ok: true } | { error: SkillImportError }> {
+  try {
+    const resp = await fetch(`/api/global-skills/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!resp.ok) {
+      const payload = (await resp.json().catch(() => null)) as
+        | { error?: SkillImportError }
+        | null;
+      return {
+        error: {
+          code: payload?.error?.code,
+          message: payload?.error?.message ?? `Delete failed (${resp.status}).`,
+        },
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      error: {
+        code: 'network_error',
+        message: err instanceof Error ? err.message : 'network error',
+      },
+    };
+  }
+}
+
 export async function fetchDesignSystems(
   workspaceContext?: WorkspaceCollabContext | null,
   options?: FetchDesignSystemsOptions,

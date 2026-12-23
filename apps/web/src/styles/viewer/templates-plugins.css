@@ -1628,6 +1628,31 @@
   font-weight: 600;
   flex-shrink: 0;
 }
+/* Settings → Global Skills (always-on). Small heading above the shared
+   skills toolbar; row/form styles come from the shared settings-skills block. */
+.settings-skills .global-skills-head {
+  margin-bottom: 12px;
+}
+.settings-skills .global-skills-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 4px;
+  color: var(--text-primary, inherit);
+}
+.settings-skills .global-skills-hint {
+  font-size: 12.5px;
+  line-height: 1.5;
+  margin: 0;
+  color: var(--text-muted, #888);
+  max-width: 640px;
+}
+
+.settings-skills.global-skills {
+  margin-bottom: 28px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--border);
+}
+
 /* Settings → Skills (functional) row stack.
    Mirrors the External MCP servers panel: a vertical list of
    collapsible rows. Each row's header is always visible; SKILL.md

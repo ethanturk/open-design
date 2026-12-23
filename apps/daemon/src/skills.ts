@@ -56,10 +56,11 @@ interface SkillFrontmatter extends JsonRecord {
 }
 
 // Indicates whether a skill came from a user-writable root (the first root
-// passed to listSkills) or from a built-in repo root (any later root). The
-// UI uses this to render an origin pill and to gate destructive actions:
-// only `user` skills can be deleted via /api/skills/:id.
-export type SkillSource = "user" | "built-in";
+// passed to listSkills), from a built-in repo root (any later root), or
+// from the always-on global root. The UI uses this to render an origin
+// pill and to gate destructive actions: only `user` and `global` skills
+// can be deleted via the user-skills routes.
+export type SkillSource = "user" | "built-in" | "global";
 
 export interface SkillInfo {
   id: string;
@@ -886,7 +887,7 @@ interface BuildSkillMarkdownInput {
   triggers: string[];
 }
 
-function buildSkillMarkdown({
+export function buildSkillMarkdown({
   name,
   description,
   body,

@@ -45,6 +45,12 @@ export interface PathDeps {
   // imports of templates do not collide with imports of functional skills.
   USER_DESIGN_TEMPLATES_DIR: string;
   USER_SKILLS_DIR: string;
+  // Always-on global skills (injected into every project's prompt).
+  // Mirror of USER_SKILLS_DIR, rooted at `<runtimeData>/global-skills/`.
+  // Optional so route-test fixtures that build partial paths objects keep
+  // compiling; the global-skills routes fall back to a non-existent root
+  // (empty listing) when unset.
+  GLOBAL_SKILLS_DIR?: string;
 }
 
 export interface ResourceDeps {

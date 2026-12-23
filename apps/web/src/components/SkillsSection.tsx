@@ -56,7 +56,10 @@ interface Props {
 }
 
 type SourceFilter = 'all' | 'user' | 'built-in';
-type SkillSource = Exclude<SourceFilter, 'all'>;
+// Widened to the contracts union ('global' included) so the helper below
+// compiles against the shared SkillSummary source field; the project
+// catalog never lists global entries, so the local pill set stays narrow.
+type SkillSource = 'all' | 'user' | 'built-in' | 'global';
 
 const SOURCE_FILTERS = ['user', 'built-in'] as const satisfies readonly SkillSource[];
 
@@ -248,7 +251,7 @@ export function SkillsSection({ cfg, setCfg, onSkillsRefresh, onSkillsChanged }:
   const searchQuery = search.toLowerCase().trim();
 
   const sourceCounts = useMemo(() => {
-    const counts = new Map<SourceFilter, number>([
+    const counts = new Map<SkillSource, number>([
       ['all', 0],
       ['user', 0],
       ['built-in', 0],

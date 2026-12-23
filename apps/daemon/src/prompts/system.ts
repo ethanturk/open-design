@@ -746,6 +746,10 @@ export interface ComposeInput {
    */
   planToolNote?: string | null | undefined;
   skillBody?: string | undefined;
+  // Always-on skills injected into every project's prompt (the global-skills
+  // root). Rendered as a dedicated section before the active project skill
+  // so their bodies stay authoritative and cacheable.
+  globalSkillBody?: string | undefined;
   skillName?: string | undefined;
   skillMode?:
     | 'prototype'
@@ -905,6 +909,7 @@ export function composeSystemPrompt({
   agentId,
   planToolNote,
   skillBody,
+  globalSkillBody,
   skillName,
   skillMode,
   skillModes,
@@ -1333,6 +1338,12 @@ export function composeSystemPrompt({
         : '';
     parts.push(
       `\n\n## Active craft references${sectionLabel}\n\nThe following craft rules are universal — they apply on top of the active design system above, regardless of brand. The DESIGN.md decides *which* tokens to use; craft rules decide *how* to use them. On any conflict between a craft rule and a brand DESIGN.md, the brand wins for token values; craft rules still apply to anything the brand does not override (letter-spacing, accent overuse caps, anti-slop patterns).\n\n${craftBody.trim()}`,
+    );
+  }
+
+  if (globalSkillBody && globalSkillBody.trim().length > 0) {
+    parts.push(
+      `\n\n## Global skills\n\nFollow these always-on skills' workflows on every turn, regardless of the project's active skill.\n\n${globalSkillBody.trim()}`,
     );
   }
 

@@ -12,6 +12,7 @@ import {
 import { ConnectorSection } from './SettingsDialog';
 import { Icon } from './Icon';
 import { McpClientSection } from './McpClientSection';
+import { GlobalSkillsSection } from './GlobalSkillsSection';
 import { SkillsSection } from './SkillsSection';
 import { UseEverywhereGuidePanel } from './UseEverywhereModal';
 import { useT } from '../i18n';
@@ -193,12 +194,18 @@ export function IntegrationsView({
         ) : null}
 
         {activeTab === 'skills' ? (
-          <SkillsSection
-            cfg={localConfig}
-            setCfg={updateLocalConfig}
-            onSkillsRefresh={onSkillsRefresh}
-            onSkillsChanged={onSkillsChanged}
-          />
+          <>
+            <GlobalSkillsSection
+              onSkillsRefresh={onSkillsRefresh}
+              onSkillsChanged={onSkillsChanged}
+            />
+            <SkillsSection
+              cfg={localConfig}
+              setCfg={updateLocalConfig}
+              onSkillsRefresh={onSkillsRefresh}
+              onSkillsChanged={onSkillsChanged}
+            />
+          </>
         ) : null}
 
         {activeTab === 'use-everywhere' ? (
