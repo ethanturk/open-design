@@ -22,6 +22,7 @@ import type {
   DesktopRenderSlidesResult,
 } from '@open-design/sidecar-proto';
 import express from 'express';
+import compression from 'compression';
 import multer from 'multer';
 import JSZip from 'jszip';
 import { execFile } from 'node:child_process';
@@ -3849,6 +3850,17 @@ export async function startServer({
     console.warn('[od] Failed to recover stale live artifact refreshes:', error);
   });
 
+  // Compress static/API responses, but never SSE streams: gzip buffers
+  // event-stream writes until the response ends, which would stall live
+  // events. The default filter still applies to everything else.
+  app.use(compression({
+    filter: (req, res) => {
+      const contentType = res.getHeader('Content-Type');
+      if (typeof contentType === 'string' && contentType.startsWith('text/event-stream')) return false;
+      if (req.headers.accept?.includes('text/event-stream')) return false;
+      return compression.filter(req, res);
+    },
+  }));
   if (fs.existsSync(staticDir)) {
     app.use(express.static(staticDir));
   }
