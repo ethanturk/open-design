@@ -39,6 +39,8 @@ RUN pnpm --filter @open-design/daemon build && \
     pnpm --filter @open-design/web build && \
     pnpm --filter @open-design/daemon deploy --legacy --prod /app/deploy/daemon && \
     pnpm store prune && \
+    rm -rf /app/apps/web/out/_next/static/chunks/*.map /app/apps/web/out/_next/static/*.map && \
+    find /app/apps/web/out -name "*.map" -delete && \
     rm -rf \
       /root/.cache \
       /root/.local/share/pnpm/store \
