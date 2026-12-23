@@ -27,7 +27,7 @@ param appServicePlanSku string = 'B1'
 param apiToken string
 
 @description('Node.js heap cap passed to the container via NODE_OPTIONS.')
-param nodeOptions string = '--max-old-space-size=192'
+param nodeOptions string = '--max-old-space-size=1280'
 
 @description('Extra browser origins allowed to call /api, comma-separated. The App Service default hostname is always allowed.')
 param extraAllowedOrigins string = ''

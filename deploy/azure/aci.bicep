@@ -34,7 +34,7 @@ param cpuCores int = 1
 param memoryInGb string = '1.5'
 
 @description('Node.js heap cap passed to the container via NODE_OPTIONS.')
-param nodeOptions string = '--max-old-space-size=192'
+param nodeOptions string = '--max-old-space-size=1280'
 
 @description('Extra browser origins allowed to call /api, comma-separated. The container FQDN is always allowed.')
 param extraAllowedOrigins string = ''

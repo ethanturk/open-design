@@ -20,7 +20,7 @@ param odApiToken string
 param allowedOrigins string = ''
 
 @description('Node.js heap cap inside the container.')
-param nodeOptions string = '--max-old-space-size=192'
+param nodeOptions string = '--max-old-space-size=1280'
 
 @description('CPU cores requested by the container.')
 @minValue(1)

@@ -10,7 +10,7 @@ services:
     restart: always
     environment:
       NODE_ENV: production
-      NODE_OPTIONS: ${NODE_OPTIONS:---max-old-space-size=192}
+      NODE_OPTIONS: ${NODE_OPTIONS:---max-old-space-size=1280}
       PATH: /mnt/host-opencode:/usr/local/bin:/usr/bin:/bin
       LD_LIBRARY_PATH: /opt/glibc
       HOME: /tmp/home

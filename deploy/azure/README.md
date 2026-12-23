@@ -90,7 +90,7 @@ Both templates share these parameters (defaults in parentheses):
 | `location` (resource group location) | Azure region |
 | `image` (`docker.io/vanjayak/open-design:latest`) | Container image; pin to a digest for production |
 | `apiToken` (**required**, secure) | API token guarding the daemon |
-| `nodeOptions` (`--max-old-space-size=192`) | Node.js heap cap |
+| `nodeOptions` (`--max-old-space-size=1280`) | Node.js heap cap |
 | `extraAllowedOrigins` (empty) | Extra comma-separated browser origins allowed to call `/api` |
 
 App Service adds `appServicePlanSku` (`B1`). ACI adds `cpuCores` (`1`) and
