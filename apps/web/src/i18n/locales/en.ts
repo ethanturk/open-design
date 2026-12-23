@@ -2280,6 +2280,7 @@ export const en: Dict = {
   'project.typeAudio': 'Audio',
   'project.customInstructions': 'Project instructions',
   'project.customInstructionsPlaceholder': 'Instructions for this project (injected on every message)…',
+  'project.paneSwitcher': 'Switch view',
   'project.resizeChatPanel': 'Resize chat panel',
   'project.instructionsActive': 'Active — included in every message',
   'project.missing': 'This project has been deleted or no longer exists.',

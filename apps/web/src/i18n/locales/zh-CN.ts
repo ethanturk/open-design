@@ -2357,6 +2357,7 @@ export const zhCN: Dict = {
   "project.metaFreeform": "自由设计",
   "project.customInstructions": "项目指令",
   "project.customInstructionsPlaceholder": "此项目的指令（每条消息都会注入）…",
+  'project.paneSwitcher': '切换视图',
   "project.resizeChatPanel": "调整聊天面板大小",
   "project.instructionsActive": "已生效 — 每条消息都会附带",
   "project.missing": "该项目已删除或不存在。",

@@ -19,6 +19,8 @@ export const DEFAULT_CHAT_PANEL_WIDTH = 460;
 export const MIN_CHAT_PANEL_WIDTH = 345;
 export const FALLBACK_MAX_CHAT_PANEL_WIDTH = 720;
 export const MIN_WORKSPACE_PANEL_WIDTH = 400;
+const TABLET_MAX_SPLIT_WIDTH = 1023;
+const TABLET_DEFAULT_CHAT_PANEL_WIDTH = 360;
 export const SPLIT_RESIZE_HANDLE_WIDTH = 4;
 
 const MIN_NORMAL_SPLIT_WIDTH =
@@ -72,7 +74,12 @@ export function clampChatPanelWidth(
 export function defaultChatPanelWidthForSplit(splitWidth: number): number {
   if (!Number.isFinite(splitWidth) || splitWidth <= 0) return DEFAULT_CHAT_PANEL_WIDTH;
   const equalHalf = (splitWidth - SPLIT_RESIZE_HANDLE_WIDTH) / 2;
-  return clampChatPanelWidth(equalHalf, maxChatPanelWidthForSplit(splitWidth));
+  // Tablet widths: an equal split crowds the workspace, so cap the default.
+  // A width the user has saved still wins (see `resolveProjectSplitLayout`).
+  const preferred = splitWidth <= TABLET_MAX_SPLIT_WIDTH
+    ? Math.min(equalHalf, TABLET_DEFAULT_CHAT_PANEL_WIDTH)
+    : equalHalf;
+  return clampChatPanelWidth(preferred, maxChatPanelWidthForSplit(splitWidth));
 }
 
 export function workspacePanelTrackForMinWidth(workspacePanelMinWidth: number): string {

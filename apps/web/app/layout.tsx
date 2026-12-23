@@ -12,6 +12,8 @@ import '../src/components/TestCampaignModal.module.css';
 import '../src/components/HoverTouchpointOverlay.module.css';
 import '../src/components/ProductionCampaignBadge.module.css';
 import '../src/components/OnboardingWelcome.module.css';
+// Last on purpose: compact-viewport rules override component stylesheets above.
+import '../src/styles/compact.css';
 
 export const metadata: Metadata = {
   title: 'OpenDesign',
@@ -22,6 +24,9 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
   themeColor: '#f7f7f7',
 };
 

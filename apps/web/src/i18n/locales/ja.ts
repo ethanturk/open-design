@@ -2272,6 +2272,7 @@ export const ja: Dict = {
   'project.typeAudio': '音声',
   'project.customInstructions': 'プロジェクト指示',
   'project.customInstructionsPlaceholder': 'このプロジェクトへの指示（すべてのメッセージに挿入されます）…',
+  'project.paneSwitcher': '表示を切り替え',
   'project.resizeChatPanel': 'チャットパネルのサイズを変更',
   'project.instructionsActive': '有効 — すべてのメッセージに含まれます',
   'project.missing': "このプロジェクトは削除されたか、存在しません。",

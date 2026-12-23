@@ -2272,6 +2272,7 @@ export const id: Dict = {
   'project.typeAudio': 'Audio',
   'project.customInstructions': 'Instruksi proyek',
   'project.customInstructionsPlaceholder': 'Instruksi untuk proyek ini (disisipkan pada setiap pesan)…',
+  'project.paneSwitcher': 'Ganti tampilan',
   'project.resizeChatPanel': 'Ubah ukuran panel chat',
   'project.instructionsActive': 'Aktif — disertakan di setiap pesan',
   'project.missing': 'This project has been deleted or no longer exists.',

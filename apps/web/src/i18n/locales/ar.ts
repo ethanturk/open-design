@@ -2283,6 +2283,7 @@ export const ar: Dict = {
   'project.typeAudio': 'صوت',
   'project.customInstructions': 'تعليمات المشروع',
   'project.customInstructionsPlaceholder': 'تعليمات لهذا المشروع (تُحقَن في كل رسالة)…',
+  'project.paneSwitcher': 'تبديل العرض',
   'project.resizeChatPanel': 'تغيير حجم لوحة الدردشة',
   'project.instructionsActive': 'نشط — مُضمَّن في كل رسالة',
   'project.missing': 'This project has been deleted or no longer exists.',

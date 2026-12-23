@@ -2283,6 +2283,7 @@ export const fa: Dict = {
   'project.typeAudio': 'صدا',
   'project.customInstructions': 'دستورالعمل‌های پروژه',
   'project.customInstructionsPlaceholder': 'دستورالعمل‌های این پروژه (در هر پیام تزریق می‌شود)…',
+  'project.paneSwitcher': 'تغییر نما',
   'project.resizeChatPanel': 'تغییر اندازه پنل چت',
   'project.instructionsActive': 'فعال — در هر پیام گنجانده می‌شود',
   'project.missing': 'This project has been deleted or no longer exists.',

@@ -2272,6 +2272,7 @@ export const th: Dict = {
   'project.typeAudio': 'เสียง',
   'project.customInstructions': 'คำแนะนำของโปรเจกต์',
   'project.customInstructionsPlaceholder': 'คำสั่งสำหรับโปรเจกต์นี้ (แทรกในทุกข้อความ)…',
+  'project.paneSwitcher': 'สลับมุมมอง',
   'project.resizeChatPanel': 'ปรับขนาดแผงแชท',
   'project.instructionsActive': 'ใช้งานอยู่ — รวมอยู่ในทุกข้อความ',
   'project.missing': 'This project has been deleted or no longer exists.',
