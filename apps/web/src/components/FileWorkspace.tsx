@@ -161,8 +161,7 @@ import { LiveArtifactBadges } from './LiveArtifactBadges';
 import { MissingBrandFontsBanner } from './MissingBrandFontsBanner';
 import { LibraryPicker } from './LibraryPicker';
 import { QuickSwitcher } from './QuickSwitcher';
-import { SketchEditor } from './SketchEditor';
-import { SketchEnginePrewarm } from './SketchEnginePrewarm';
+import dynamic from 'next/dynamic';
 import { useWorkspaceTabsDockRef } from './workspaceTabsDock';
 import {
   emptySketchScene,
@@ -172,6 +171,23 @@ import {
   type ExcalidrawSketchScene,
   type SketchItem,
 } from './sketch-model';
+
+// Lazy-load the Excalidraw engine: the chunk only downloads when a sketch
+// is opened (SketchEditor) or the idle prewarm fires — never on workspace
+// entry. `sketch-model` stays statically imported (pure helpers/types).
+const SketchEditor = dynamic(() => import('./SketchEditor').then((m) => m.SketchEditor), {
+  ssr: false,
+  loading: () => (
+    <div className="sketch-loading" data-testid="sketch-loading">
+      Loading sketch…
+    </div>
+  ),
+});
+
+const SketchEnginePrewarm = dynamic(
+  () => import('./SketchEnginePrewarm').then((m) => m.SketchEnginePrewarm),
+  { ssr: false },
+);
 import { AnimatePresence } from 'motion/react';
 import type { ChatMessage } from '../types';
 import { runProgressSteps } from '../runtime/run-progress';
