@@ -3862,6 +3862,16 @@ export async function startServer({
     },
   }));
   if (fs.existsSync(staticDir)) {
+    // Content-hashed Next.js assets: the filename changes whenever the
+    // content changes, so they are safe to cache forever.
+    app.use(
+      '/_next/static',
+      express.static(path.join(staticDir, '_next/static'), {
+        maxAge: '1y',
+        immutable: true,
+      }),
+    );
+    // Everything else (HTML, public assets) keeps revalidating.
     app.use(express.static(staticDir));
   }
 

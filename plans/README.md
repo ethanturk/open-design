@@ -11,7 +11,7 @@ conditions, and update your row when done.
 | Plan | Title | Priority | Effort | Depends on | Status |
 |------|-------|----------|--------|------------|--------|
 | 001  | Compress static assets served by the daemon | P1 | S | — | DONE |
-| 002  | Immutable long-term caching for content-hashed static assets | P1 | S | — (same file as 001; run 001 first) | TODO |
+| 002  | Immutable long-term caching for content-hashed static assets | P1 | S | — (same file as 001; run 001 first) | DONE |
 | 003  | Stop shipping production sourcemaps in the Docker image | P1 | S | — | TODO |
 | 004  | Lazy-load the Excalidraw engine (SketchEditor + prewarm) | P1 | M | — | TODO |
 | 005  | Add memo boundaries to the ProjectView render tree | P2 | L | — | TODO |
