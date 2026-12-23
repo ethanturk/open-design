@@ -2875,6 +2875,25 @@ export function ProjectView({
   const [liveArtifacts, setLiveArtifacts] = useState<LiveArtifactSummary[]>([]);
   const [liveArtifactEvents, setLiveArtifactEvents] = useState<LiveArtifactEventItem[]>([]);
   const [workspaceFocused, setWorkspaceFocused] = useState(false);
+  // Below 860px the split cannot hold a 345px chat column beside a usable
+  // workspace, so the panes become single-view (see the mobile rules in
+  // shell.css): `workspaceFocused` is the Chat/Preview toggle and the
+  // bottom nav below drives it. Restoring the split when leaving compact
+  // widths keeps desktop behaviour untouched.
+  const [isCompactViewport, setIsCompactViewport] = useState(
+    () => typeof window !== 'undefined'
+      && window.matchMedia('(max-width: 860px)').matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 860px)');
+    const onChange = (event: MediaQueryListEvent) => {
+      setIsCompactViewport(event.matches);
+      if (!event.matches) setWorkspaceFocused(false);
+    };
+    setIsCompactViewport(media.matches);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
   // Read by `renderPreferredChatPanelWidth` instead of closing over
   // `workspaceFocused` directly, so that callback's identity (and therefore
   // the ResizeObserver effect keyed on it, below) doesn't need to depend on
@@ -15378,6 +15397,28 @@ export function ProjectView({
           onLaunchTerminalAuth={handleLaunchAntigravityOauth}
           conversationId={activeConversationId}
         />
+        {isCompactViewport ? (
+          <nav className="mobile-pane-nav">
+            <button
+              type="button"
+              className="mobile-pane-nav__btn"
+              aria-pressed={!workspaceFocused}
+              onClick={() => setWorkspaceFocused(false)}
+            >
+              <Icon name="panel-left" size={18} />
+              <span>Chat</span>
+            </button>
+            <button
+              type="button"
+              className="mobile-pane-nav__btn"
+              aria-pressed={workspaceFocused}
+              onClick={() => setWorkspaceFocused(true)}
+            >
+              <Icon name="eye" size={18} />
+              <span>{t('common.preview')}</span>
+            </button>
+          </nav>
+        ) : null}
       </div>
       {contextPluginDetails ? (
         <PluginDetailsModal

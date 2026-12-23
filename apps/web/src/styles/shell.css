@@ -2606,3 +2606,209 @@ a.avatar-item:visited {
 .split:has(.chat-message-rail) > .split-resize-handle::before {
   inset-inline-start: 0;
 }
+
+/* -------- Compact / mobile single-pane workspace --------------------- */
+/* Below 860px a 345px chat column beside a 400px workspace track cannot
+   fit, so the split becomes one full-width pane at a time. The existing
+   `.split-focus` state is the toggle (Chat <-> Preview); the bottom nav
+   rendered by ProjectView drives it and the composer portal measures its
+   slot inside the padded split, so the nav never covers the input. */
+.mobile-pane-nav {
+  display: none;
+}
+@media (max-width: 860px) {
+  .app,
+  .workspace-shell {
+    height: 100dvh;
+  }
+  .workspace-shell {
+    grid-template-rows: 48px minmax(0, 1fr);
+  }
+  .workspace-tabs-chrome.app-chrome-header {
+    height: 48px;
+    min-height: 48px;
+    padding: 0 12px 0 8px;
+  }
+  .workspace-tabs-new-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .split {
+    grid-template-columns: minmax(0, 1fr) 0 0;
+    /* Reserve the bottom nav (56px + safe area) so pane content scrolls
+       clear of it instead of sitting underneath. */
+    box-sizing: border-box;
+    padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+    transition: none;
+  }
+  .split.split-focus {
+    grid-template-columns: 0 0 minmax(0, 1fr);
+  }
+  .split:not(.split-focus) > .workspace {
+    display: none;
+  }
+  .split > .split-resize-handle,
+  .split .split-chat-collapse {
+    display: none;
+  }
+  .mobile-pane-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 55;
+    display: flex;
+    gap: 8px;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+    background: var(--bg-panel);
+    border-top: 1px solid var(--border);
+  }
+  .mobile-pane-nav__btn {
+    flex: 1 1 0;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg);
+    color: var(--text-muted);
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .mobile-pane-nav__btn[aria-pressed='true'] {
+    background: var(--bg-subtle);
+    color: var(--text-strong);
+    border-color: var(--border-strong);
+  }
+  /* Comment card becomes a bottom sheet above the nav instead of a
+     right-edge float that would cover most of a narrow preview. */
+  .comment-float-host {
+    top: auto;
+    right: 12px;
+    left: 12px;
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-height: 60dvh;
+  }
+  .split:has(> .comment-float-host:not(:empty)) .viewer-body {
+    padding-right: 0;
+  }
+  /* Prevent iOS auto-zoom on focus: keep editable/input text at 16px. */
+  .composer-input-editor [contenteditable='true'],
+  .composer-input-editor .composer-editable,
+  .composer textarea,
+  input[type='text'],
+  input[type='search'] {
+    font-size: 16px;
+  }
+  /* Composer: tighter inset so the input survives narrow widths, and the
+     fixed layer rides the visual viewport (100dvh shell + safe-area
+     bottom) instead of sitting under the on-screen keyboard. */
+  .chat-composer-fixed-layer .composer {
+    padding-left: 12px;
+    padding-right: 12px;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+  .chat-composer-fixed-layer .composer-row .icon-btn,
+  .chat-composer-fixed-layer .composer-send {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* Code blocks scroll inside their own box, never widening the pane. */
+  .chat pre,
+  .chat code {
+    max-width: 100%;
+  }
+  .chat pre {
+    overflow-x: auto;
+  }
+  /* Preview toolbar: compact, icon-led, scrollable if it overflows. */
+  .viewer-toolbar {
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 6px 8px;
+  }
+  .viewer-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+  .viewer-toolbar .icon-btn,
+  .viewer-toolbar button {
+    min-width: 44px;
+    min-height: 44px;
+    flex: 0 0 auto;
+  }
+  .viewer .present-exit-btn {
+    width: 44px;
+    height: 44px;
+  }
+  /* Modals become bottom sheets: full-width, anchored to the bottom,
+     capped to the dynamic viewport so the keyboard never hides them. */
+  .modal-backdrop,
+  .plugin-details-modal-backdrop,
+  .ds-modal-backdrop,
+  .new-project-modal-backdrop,
+  .automation-modal-backdrop,
+  .use-everywhere-modal-backdrop {
+    align-items: flex-end;
+    justify-content: stretch;
+    padding: 0;
+  }
+  .modal-backdrop .modal,
+  .plugin-details-modal,
+  .ds-modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: 88dvh;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+  .modal-backdrop .modal {
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+  /* Workspace tabs strip: no horizontal page scroll, tabs scroll alone. */
+  .workspace-tabs-strip {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .workspace-tabs-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .workspace-tabs-strip > * {
+    flex: 0 0 auto;
+    min-height: 44px;
+  }
+  /* Landscape phones: shorter viewport, so drop the nav labels and keep
+     the chrome slimmer to hand the preview more height. */
+  @media (orientation: landscape) and (max-height: 500px) {
+    .workspace-shell {
+      grid-template-rows: 44px minmax(0, 1fr);
+    }
+    .workspace-tabs-chrome.app-chrome-header {
+      height: 44px;
+      min-height: 44px;
+    }
+    .mobile-pane-nav__btn span {
+      display: none;
+    }
+    .split {
+      padding-bottom: calc(44px + env(safe-area-inset-bottom, 0px));
+    }
+  }
+}
+/* Tablet (861–1023px): split still fits, but the chat column would
+   crowd the workspace, so cap it and keep the desktop split. */
+@media (min-width: 861px) and (max-width: 1023px) {
+  .split {
+    --project-chat-panel-width: 360px;
+  }
+  .workspace-tabs-chrome.app-chrome-header {
+    height: 48px;
+    min-height: 48px;
+  }
+  .workspace-tabs-new-btn {
+    width: 44px;
+    height: 44px;
+  }
+}
