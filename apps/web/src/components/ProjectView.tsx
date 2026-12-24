@@ -18,6 +18,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  memo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -2181,6 +2182,70 @@ export function reconcileProjectDetail(
   }
   return authoritativeName ? { ...detail, name: authoritativeName } : detail;
 }
+
+/**
+ * Memoized leaf: the project-header git action. Pulled/attached projects get
+ * a real push button; folder-imported projects in a git checkout get a
+ * connect button; everything else renders nothing. All props are primitive
+ * or stable, so unrelated ProjectView renders skip this subtree.
+ */
+const ProjectGitAction = memo(function ProjectGitAction({
+  projectId,
+  gitRepo,
+  baseDir,
+}: {
+  projectId: string;
+  gitRepo?: { owner: string; repo: string };
+  baseDir?: unknown;
+}) {
+  if (gitRepo?.owner && gitRepo.repo) {
+    return <GitHubPushButton projectId={projectId} gitRepo={gitRepo} />;
+  }
+  if (typeof baseDir === 'string' && baseDir.trim()) {
+    return <GitHubAttachButton projectId={projectId} />;
+  }
+  return null;
+});
+
+/**
+ * Memoized leaf: the docked workspace tab strip container with the
+ * conversation history portal target and collapse toggle. Props are a ref,
+ * state setters (stable identity), and a label string, so this subtree
+ * does not re-render on unrelated ProjectView state changes.
+ */
+const ChatTabsDock = memo(function ChatTabsDock({
+  tabsDockRef,
+  setHistoryPortalTarget,
+  onCollapse,
+  collapseLabel,
+}: {
+  tabsDockRef: (element: HTMLElement | null) => void;
+  setHistoryPortalTarget: (el: HTMLDivElement | null) => void;
+  onCollapse: (focused: boolean) => void;
+  collapseLabel: string;
+}) {
+  return (
+    <div className="split-chat-tabs-dock" data-testid="workspace-tabs-dock" ref={tabsDockRef}>
+      {/* Conversation controls follow the docked project dropdown:
+          dropdown → history dock (order 1) → collapse (order 2). The
+          dropdown portals in after these, so CSS `order` fixes the
+          visual sequence. */}
+      <div className={historyDockStyles.dock} ref={setHistoryPortalTarget} data-testid="chat-history-dock" />
+      <button
+        type="button"
+        className="split-chat-collapse od-tooltip"
+        onClick={() => onCollapse(true)}
+        title={collapseLabel}
+        aria-label={collapseLabel}
+        data-tooltip={collapseLabel}
+        data-tooltip-placement="bottom"
+        data-testid="chat-collapse-toggle"
+      >
+        <Icon name="panel-left" size={16} />
+      </button>
+    </div>
+  );
+});
 
 export function ProjectView({
   project,
@@ -14840,20 +14905,11 @@ export function ProjectView({
       {/* ProjectActionsToolbar removed per 00efdcba — hide finalize-design
           toolbar from project header. Restore from cf1cd9bb if product
           wants the Finalize + Continue-in-CLI buttons back in the chrome. */}
-      {(() => {
-        const meta = project?.metadata as { baseDir?: unknown; gitRepo?: { owner: string; repo: string } } | undefined;
-        const gitRepo = meta?.gitRepo;
-        // Pulled/attached projects: real push button (plan → confirm → PR).
-        if (gitRepo?.owner && gitRepo.repo) {
-          return <GitHubPushButton projectId={project.id} gitRepo={gitRepo} />;
-        }
-        // Folder-imported projects living in a git checkout: let the user
-        // connect the checkout to a repo, then push from it.
-        if (typeof meta?.baseDir === 'string' && meta.baseDir.trim()) {
-          return <GitHubAttachButton projectId={project.id} />;
-        }
-        return null;
-      })()}
+      <ProjectGitAction
+        projectId={project.id}
+        gitRepo={(project?.metadata as { gitRepo?: { owner: string; repo: string } } | undefined)?.gitRepo}
+        baseDir={(project?.metadata as { baseDir?: unknown } | undefined)?.baseDir}
+      />
       <div
         ref={splitRef}
         className={[
@@ -14882,29 +14938,12 @@ export function ProjectView({
               (workspace-focused mode, leaving the route) automatically
               returns the strip to the chrome row. */}
           {!workspaceFocused ? (
-            <div
-              className="split-chat-tabs-dock"
-              data-testid="workspace-tabs-dock"
-              ref={chatTabsDockRef}
-            >
-              {/* Conversation controls follow the docked project dropdown:
-                  dropdown → history dock (order 1) → collapse (order 2). The
-                  dropdown portals in after these, so CSS `order` fixes the
-                  visual sequence. */}
-              <div className={historyDockStyles.dock} ref={setHistoryPortalTarget} data-testid="chat-history-dock" />
-              <button
-                type="button"
-                className="split-chat-collapse od-tooltip"
-                onClick={() => setWorkspaceFocused(true)}
-                title={t('chat.collapsePane')}
-                aria-label={t('chat.collapsePane')}
-                data-tooltip={t('chat.collapsePane')}
-                data-tooltip-placement="bottom"
-                data-testid="chat-collapse-toggle"
-              >
-                <Icon name="panel-left" size={16} />
-              </button>
-            </div>
+            <ChatTabsDock
+              tabsDockRef={chatTabsDockRef}
+              setHistoryPortalTarget={setHistoryPortalTarget}
+              onCollapse={setWorkspaceFocused}
+              collapseLabel={t('chat.collapsePane')}
+            />
           ) : null}
           {activeConversationId || conversationLoadError || emptyConversationReadOnlySettled || seedConversationId !== null || projectCollab.materializationPending || projectCollab.contentUpdatePending ? (
             <ChatPane
