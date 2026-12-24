@@ -1910,19 +1910,66 @@ function extractInlineCodeFileRefs(content: string): string[] {
   return refs;
 }
 
+/**
+ * 正文里能和文件名**相邻**的字符 —— 空白、引号、各类括号、冒号、逗号、句号、
+ * 分号、问叹号(中西文都算)。一个被点名的文件名,两边要么是行首/行尾,要么是
+ * 这里面的一个字符;换句话说,**文件名是一段「不含这些字符的最大连续串」**。
+ * `extractKnownProjectFileRefs` 靠这一条把逐名正则改成切词查表。
+ */
+const FILE_REFERENCE_BOUNDARY_RE = /[\s`"'“”‘’\[\]()<>{}:：,，.。;；!?！？]/;
+
+/**
+ * `lineContainsFileReference` 的正则按引用名缓存。原来每次调用都 `new RegExp`:
+ * 调用点是「每一行 × 每一个候选名」,一个 14k 文件的项目配一段长回复就是
+ * 几千万次构造 —— V8 有源串缓存扛得住,SpiderMonkey 在 GC 压力下反复重编译,
+ * Firefox 主线程一卡就是 30s+(真机 profile:`MainThreadLongTask 26,408ms`,
+ * 栈落在 `useMemo → extractKnownProjectFileRefs → RegExp.test`)。
+ */
+const fileReferenceMatchers = new Map<string, RegExp>();
+const FILE_REFERENCE_MATCHER_CACHE_LIMIT = 512;
+
+function fileReferenceMatcher(normalizedRef: string): RegExp {
+  let matcher = fileReferenceMatchers.get(normalizedRef);
+  if (matcher) return matcher;
+  const escaped = escapeRegExp(normalizedRef);
+  matcher = new RegExp(
+    `(^|[\\s\`"'“”‘’\\[\\]()<>{}:：,，.。;；!?！？])${escaped}($|[\\s\`"'“”‘’\\[\\]()<>{}:：,，.。;；!?！？])`,
+  );
+  if (fileReferenceMatchers.size >= FILE_REFERENCE_MATCHER_CACHE_LIMIT) {
+    fileReferenceMatchers.clear();
+  }
+  fileReferenceMatchers.set(normalizedRef, matcher);
+  return matcher;
+}
+
 function extractKnownProjectFileRefs(
   content: string,
   projectFileNames: ReadonlySet<string>,
 ): string[] {
   const refs: string[] = [];
-  const names = Array.from(projectFileNames)
-    .filter((name) => name.length > 0)
-    .sort((a, b) => b.length - a.length);
-  if (names.length === 0) return refs;
+  // 自己就带边界字符的名字(「report (final).html」这种)切不出来,只能逐名跑正则;
+  // 它们极少,数量有界。其余名字都是最大连续串,切词后直接查表。
+  const tokenizable = new Set<string>();
+  const boundaryNames: string[] = [];
+  for (const name of projectFileNames) {
+    if (name.length === 0) continue;
+    if (FILE_REFERENCE_BOUNDARY_RE.test(name)) boundaryNames.push(name);
+    else tokenizable.add(name);
+  }
+  if (tokenizable.size === 0 && boundaryNames.length === 0) return refs;
   for (const line of content.split(/\r?\n/)) {
-    for (const name of names) {
-      if (lineContainsFileReference(line, name)) refs.push(name);
+    const normalizedLine = normalizeTouchedPath(line);
+    if (!normalizedLine) continue;
+    const matched = normalizedLine
+      .split(FILE_REFERENCE_BOUNDARY_RE)
+      .filter((token) => tokenizable.has(token));
+    for (const name of boundaryNames) {
+      if (lineContainsFileReference(line, name)) matched.push(name);
     }
+    if (matched.length === 0) continue;
+    // 保持原来的逐行顺序:同一行里最长的名字先入列。
+    matched.sort((a, b) => b.length - a.length);
+    refs.push(...matched);
   }
   return refs;
 }
@@ -1983,8 +2030,11 @@ function lineContainsFileReference(line: string, ref: string): boolean {
   const normalizedLine = normalizeTouchedPath(line);
   const normalizedRef = normalizeTouchedPath(ref);
   if (!normalizedRef) return false;
-  const escaped = escapeRegExp(normalizedRef);
-  return new RegExp(`(^|[\\s\`"'“”‘’\\[\\]()<>{}:：,，.。;；!?！？])${escaped}($|[\\s\`"'“”‘’\\[\\]()<>{}:：,，.。;；!?！？])`).test(normalizedLine);
+  // The boundary regex can only match when the reference appears literally,
+  // so a substring probe rejects almost every line×name pair without
+  // touching the (cached) regex at all.
+  if (!normalizedLine.includes(normalizedRef)) return false;
+  return fileReferenceMatcher(normalizedRef).test(normalizedLine);
 }
 
 function looksLikeFileReference(value: string): boolean {
