@@ -16,7 +16,7 @@ conditions, and update your row when done.
 | 004  | Lazy-load the Excalidraw engine (SketchEditor + prewarm) | P1 | M | — | DONE |
 | 005  | Add memo boundaries to the ProjectView render tree | P2 | L | — | BLOCKED (pane-level memo needs profiler baseline + prop stabilization; leaf boundaries added) |
 | 006  | Split workspace-only CSS out of the first-paint stylesheet | P2 | M | — | DONE |
-| 007  | Subset the Remix Icon font to used glyphs | P3 | S | — | TODO |
+| 007  | Subset the Remix Icon font to used glyphs | P3 | S | — | REJECTED (no ri-* glyph usage: icons render as inline SVG paths; subset would be empty) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale — finding fixed independently or approach abandoned)
 
