@@ -710,9 +710,13 @@ export function DesignFilesPanel({
 
   // Incremental grid rendering (see GRID_RENDER_BATCH). Only one card grid is
   // on screen at a time (one active tab), so a single revealed-count state
-  // serves both the page-card grid and the image masonry. Environments
-  // without IntersectionObserver (jsdom) render every entry at once, matching
-  // the previous behavior.
+  // serves the page-card grid, the image masonry, and the file-row list.
+  // The row list needs the same bound: at the project root every file in
+  // the project is a row, so an unbatched render mounts 10k+ rows at once
+  // and blocks the main thread (measured: Firefox never answers a script
+  // evaluation on a 14,123-file project). Environments without
+  // IntersectionObserver (jsdom) render every entry at once, matching the
+  // previous behavior.
   const canLazyRenderGrids = typeof IntersectionObserver !== 'undefined';
   const [gridRenderLimit, setGridRenderLimit] = useState(GRID_RENDER_BATCH);
   const gridScopeKey = `${currentDir}\u0000${resolvedTab ?? ''}`;
@@ -1897,7 +1901,10 @@ export function DesignFilesPanel({
                         {renderGridSentinel(sectionFiles)}
                       </div>
                     ) : (
-                      sectionFiles.map((f) => renderFileRow(f, category))
+                      <>
+                        {limitGridEntries(sectionFiles).map((f) => renderFileRow(f, category))}
+                        {renderGridSentinel(sectionFiles)}
+                      </>
                     )}
                   </div>
                 ) : null,
