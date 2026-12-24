@@ -11,6 +11,19 @@ function cssBlock(css: string, selector: string): string {
   return match[1] ?? '';
 }
 
+// The workspace barrel loads after index.css, so a selector may first
+// appear in a kept file (e.g. entrance.css) without the declaration the
+// test cares about. Take the block that actually declares `property`.
+function cssBlockWith(css: string, selector: string, property: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, 'g');
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(css)) !== null) {
+    if (new RegExp(`(?:^|;)\\s*${property}:`).test(match[1] ?? '')) return match[1] ?? '';
+  }
+  throw new Error(`Missing CSS block for ${selector} with ${property}`);
+}
+
 function ruleValue(block: string, property: string): string {
   const match = new RegExp(`(?:^|;)\\s*${property}:\\s*([^;]+);`).exec(block);
   if (!match) throw new Error(`Missing CSS property ${property}`);
@@ -19,7 +32,7 @@ function ruleValue(block: string, property: string): string {
 
 describe('design system modal layering', () => {
   it('keeps preview modals above composer floating controls', () => {
-    const backdrop = cssBlock(expandedIndexCss, '.ds-modal-backdrop');
+    const backdrop = cssBlockWith(expandedIndexCss, '.ds-modal-backdrop', 'z-index');
     const composerPopover = cssBlock(
       expandedIndexCss,
       '.split-chat-slot:has(.session-mode-toggle__popover),\n.split-chat-slot > .pane:has(.session-mode-toggle__popover),\n.composer:has(.session-mode-toggle__popover)',

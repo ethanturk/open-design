@@ -1,3 +1,4 @@
+import '../styles/workspace/index.css';
 import { openExternalUrl } from "../providers/registry";
 import { GitHubPushButton } from './GitHubPushButton';
 import { GitHubAttachButton } from './GitHubAttachButton';

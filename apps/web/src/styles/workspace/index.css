@@ -1,0 +1,24 @@
+/* Workspace-only stylesheets, deferred out of the first-paint global
+ * chain (apps/web/src/index.css). Imported once from ProjectView so they
+ * ship with the project bundle, not the home entry. Order matches the
+ * order these files previously had in index.css. */
+@import './terminal.css';
+@import '../chat.css';
+@import './mention-home.css';
+@import './artifacts.css';
+@import './connectors.css';
+@import './drawer.css';
+@import './design-files.css';
+@import './design-browser.css';
+@import '../viewer/core.css';
+@import '../viewer/code.css';
+@import '../viewer/tools.css';
+@import '../viewer/composio.css';
+@import '../viewer/theater.css';
+@import '../viewer/pets.css';
+@import '../viewer/library.css';
+@import '../viewer/memory.css';
+@import '../viewer/templates-plugins.css';
+@import '../viewer/plugin-rail.css';
+@import '../viewer/plugin-inputs.css';
+@import '../viewer/routines.css';

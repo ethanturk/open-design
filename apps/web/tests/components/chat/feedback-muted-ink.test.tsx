@@ -156,20 +156,28 @@ function specificity(selector: string): Spec {
 const heavier = (a: Spec, b: Spec): boolean =>
   a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2];
 
-/** `index.css` 的导入顺序**就是**层叠顺序 —— 这一族的胜负一半靠它,不能手抄。 */
+/** `index.css` 的导入顺序**就是**层叠顺序 —— 这一族的胜负一半靠它,不能手抄。
+ *  Workspace-only styles moved to `styles/workspace/index.css` (imported by
+ *  ProjectView), so they cascade after every `index.css` import — append
+ *  them in barrel order. */
 function cascadeFiles(): string[] {
   const index = readFileSync(resolve(SRC, 'index.css'), 'utf-8');
-  return [...index.matchAll(/@import\s+'([^']+)'/g)]
-    .map((m) => resolve(SRC, m[1] ?? ''))
-    .filter((file) => {
-      let text = '';
-      try {
-        text = readFileSync(file, 'utf-8');
-      } catch {
-        return false;
-      }
-      return /assistant-feedback-button|assistant-copy-button|assistant-footer/.test(text);
-    });
+  const specs = [...index.matchAll(/@import\s+'([^']+)'/g)].map((m) => resolve(SRC, m[1] ?? ''));
+  const barrel = readFileSync(resolve(SRC, 'styles/workspace/index.css'), 'utf-8');
+  specs.push(
+    ...[...barrel.matchAll(/@import\s+'([^']+)'/g)].map((m) =>
+      resolve(SRC, 'styles/workspace', m[1] ?? ''),
+    ),
+  );
+  return specs.filter((file) => {
+    let text = '';
+    try {
+      text = readFileSync(file, 'utf-8');
+    } catch {
+      return false;
+    }
+    return /assistant-feedback-button|assistant-copy-button|assistant-footer/.test(text);
+  });
 }
 
 type Rule = { file: string; order: number; selector: string; body: string };

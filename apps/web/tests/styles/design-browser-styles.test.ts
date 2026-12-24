@@ -11,7 +11,10 @@ import { describe, expect, it } from 'vitest';
 // This test wires the component's class usage to its CSS so a future refactor
 // cannot silently delete the module again.
 
-const indexCss = readFileSync(new URL('../../src/index.css', import.meta.url), 'utf8');
+const workspaceBarrelCss = readFileSync(
+  new URL('../../src/styles/workspace/index.css', import.meta.url),
+  'utf8',
+);
 const designBrowserCss = readFileSync(
   new URL('../../src/styles/workspace/design-browser.css', import.meta.url),
   'utf8',
@@ -57,8 +60,8 @@ const STYLELESS_HOOKS = new Set([
 ]);
 
 describe('design browser panel styles', () => {
-  it('is imported into the global stylesheet so the panel ships styled', () => {
-    expect(indexCss).toContain("@import './styles/workspace/design-browser.css';");
+  it('is imported into the workspace barrel so the panel ships styled', () => {
+    expect(workspaceBarrelCss).toContain("@import './design-browser.css';");
   });
 
   it('defines every structural class the panel relies on for layout', () => {

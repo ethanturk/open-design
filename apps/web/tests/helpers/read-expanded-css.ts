@@ -43,8 +43,11 @@ function expandCssSegments(filePath: string, seen = new Set<string>()): string[]
 }
 
 /**
- * The global `index.css` cascade, still in real import order, split at file
- * boundaries: `readExpandedIndexCssSegments().join('') === readExpandedIndexCss()`.
+ * The global cascade in real import order: `src/index.css` (first-paint
+ * chain from the root layout), then the workspace-only barrel
+ * `src/styles/workspace/index.css` (imported by ProjectView, so it loads
+ * after the layout stylesheet). Split at file boundaries:
+ * `readExpandedIndexCssSegments().join('') === readExpandedIndexCss()`.
  *
  * Use this — one `<style>` per segment, appended in order — when a jsdom test
  * needs the cascade *parsed* rather than grepped. Document-order sheets cascade
@@ -57,7 +60,11 @@ function expandCssSegments(filePath: string, seen = new Set<string>()): string[]
  * test's timeout under CI load. Per-file sheets cap that at the largest file.
  */
 export function readExpandedIndexCssSegments(): string[] {
-  return expandCssSegments(join(process.cwd(), 'src/index.css'));
+  const seen = new Set<string>();
+  return [
+    ...expandCssSegments(join(process.cwd(), 'src/index.css'), seen),
+    ...expandCssSegments(join(process.cwd(), 'src/styles/workspace/index.css'), seen),
+  ];
 }
 
 export function readExpandedIndexCss(): string {

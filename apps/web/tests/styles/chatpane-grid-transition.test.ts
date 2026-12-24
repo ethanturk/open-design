@@ -2,6 +2,10 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const indexCss = readFileSync(new URL('../../src/index.css', import.meta.url), 'utf8');
+const workspaceBarrelCss = readFileSync(
+  new URL('../../src/styles/workspace/index.css', import.meta.url),
+  'utf8',
+);
 const shellCss = readFileSync(new URL('../../src/styles/shell.css', import.meta.url), 'utf8');
 const routinesCss = readFileSync(new URL('../../src/styles/viewer/routines.css', import.meta.url), 'utf8');
 
@@ -22,10 +26,13 @@ function cssDeclarations(css: string, selector: string): string[] {
 describe('recvqadaNlQZNM — project focus mode chat pane jitters while collapsing', () => {
   it('keeps the animated shell grid as the final owner of the split tracks', () => {
     const shellImport = indexCss.indexOf("@import './styles/shell.css';");
-    const routinesImport = indexCss.indexOf("@import './styles/viewer/routines.css';");
+    // routines.css moved to the workspace barrel, which ProjectView
+    // imports after the root layout stylesheet — so it still cascades
+    // after shell.css, just from a later sheet.
+    const routinesImport = workspaceBarrelCss.indexOf("@import '../viewer/routines.css';");
 
     expect(shellImport).toBeGreaterThanOrEqual(0);
-    expect(routinesImport).toBeGreaterThan(shellImport);
+    expect(routinesImport).toBeGreaterThanOrEqual(0);
 
     const shellSplit = cssDeclarations(shellCss, '.split').join('\n');
     expect(shellSplit).toMatch(

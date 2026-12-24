@@ -85,7 +85,10 @@ afterEach(() => {
 
 /* ── 层叠引擎(按属性泛化的 w95 版本)──────────────────────────────────── */
 
-/** `index.css` 的 @import 顺序就是层叠顺序,别在测试里另排一套。 */
+/** `index.css` 的 @import 顺序就是层叠顺序,别在测试里另排一套。
+ *  Workspace-only styles moved to `styles/workspace/index.css` (imported by
+ *  ProjectView), so they cascade after every `index.css` import — append
+ *  them in barrel order. */
 function stylesheetsInCascadeOrder(): string[] {
   const index = readFileSync(resolve(SRC, 'index.css'), 'utf-8');
   const out: string[] = [];
@@ -94,6 +97,14 @@ function stylesheetsInCascadeOrder(): string[] {
     if (!rel.startsWith('./styles/')) continue; // 只看 app 自己的样式表
     try {
       out.push(readFileSync(resolve(SRC, rel.replace(/^\.\//, '')), 'utf-8'));
+    } catch {
+      /* 生成物或缺席的表跳过 */
+    }
+  }
+  const barrel = readFileSync(resolve(SRC, 'styles/workspace/index.css'), 'utf-8');
+  for (const m of barrel.matchAll(/@import\s+'([^']+)'/g)) {
+    try {
+      out.push(readFileSync(resolve(SRC, 'styles/workspace', m[1]!), 'utf-8'));
     } catch {
       /* 生成物或缺席的表跳过 */
     }

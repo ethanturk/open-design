@@ -15,7 +15,7 @@ conditions, and update your row when done.
 | 003  | Stop shipping production sourcemaps in the Docker image | P1 | S | — | DONE |
 | 004  | Lazy-load the Excalidraw engine (SketchEditor + prewarm) | P1 | M | — | DONE |
 | 005  | Add memo boundaries to the ProjectView render tree | P2 | L | — | TODO |
-| 006  | Split workspace-only CSS out of the first-paint stylesheet | P2 | M | — | TODO |
+| 006  | Split workspace-only CSS out of the first-paint stylesheet | P2 | M | — | DONE |
 | 007  | Subset the Remix Icon font to used glyphs | P3 | S | — | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale — finding fixed independently or approach abandoned)

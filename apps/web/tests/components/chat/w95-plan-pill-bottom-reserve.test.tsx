@@ -49,7 +49,10 @@ const PILL_BOTTOM_OFFSET_PX = 12;
 const PILL_HEIGHT_PX = 32;
 const REQUIRED_CLEARANCE_PX = PILL_BOTTOM_OFFSET_PX + PILL_HEIGHT_PX; // 44
 
-/** `index.css` 的 @import 顺序就是层叠顺序,别在测试里另排一套。 */
+/** `index.css` 的 @import 顺序就是层叠顺序,别在测试里另排一套。
+ *  Workspace-only styles moved to `styles/workspace/index.css` (imported by
+ *  ProjectView), so they cascade after every `index.css` import — append
+ *  them in barrel order. */
 function stylesheetsInCascadeOrder(): { file: string; css: string }[] {
   const index = readFileSync(resolve(SRC, 'index.css'), 'utf-8');
   const files = [...index.matchAll(/@import\s+'([^']+)'/g)].map((m) => m[1]!);
@@ -59,6 +62,15 @@ function stylesheetsInCascadeOrder(): { file: string; css: string }[] {
     const abs = resolve(SRC, rel.replace(/^\.\//, ''));
     try {
       out.push({ file: rel, css: readFileSync(abs, 'utf-8') });
+    } catch {
+      /* 生成物或缺席的表跳过 */
+    }
+  }
+  const barrel = readFileSync(resolve(SRC, 'styles/workspace/index.css'), 'utf-8');
+  for (const m of barrel.matchAll(/@import\s+'([^']+)'/g)) {
+    const abs = resolve(SRC, 'styles/workspace', m[1]!);
+    try {
+      out.push({ file: m[1]!, css: readFileSync(abs, 'utf-8') });
     } catch {
       /* 生成物或缺席的表跳过 */
     }
