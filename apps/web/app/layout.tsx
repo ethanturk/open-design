@@ -44,6 +44,19 @@ export const viewport: Viewport = {
  */
 const themeInitScript = `(function(){document.documentElement.setAttribute('data-theme','light');try{var c=JSON.parse(localStorage.getItem('open-design:config')||'{}');var a=typeof c.accentColor==='string'&&/^#[0-9a-fA-F]{6}$/.test(c.accentColor.trim())?c.accentColor.trim().toLowerCase():'#353535';if(c.configMigrationVersion!==3&&(a==='#87ea5c'||a==='#c96442'))a='#353535';var s=document.documentElement.style;s.setProperty('--accent',a);s.setProperty('--accent-strong','color-mix(in srgb, '+a+' 82%, var(--text-strong))');s.setProperty('--accent-soft','color-mix(in srgb, '+a+' 12%, var(--bg-subtle))');s.setProperty('--accent-tint','color-mix(in srgb, '+a+' 6%, var(--bg-panel))');s.setProperty('--accent-hover','color-mix(in srgb, '+a+' 86%, var(--text-strong))');}catch(e){}})();`;
 
+/**
+ * `crypto.randomUUID` is gated to secure contexts (HTTPS or localhost).
+ * On plain-HTTP LAN deployments the native API is undefined, and
+ * third-party chunks that call it directly throw
+ * `TypeError: crypto.randomUUID is not a function` during boot,
+ * leaving the app on its error boundary. Polyfill it from
+ * `crypto.getRandomValues` (not secure-context-gated) with a
+ * `Math.random` last resort, mirroring `src/utils/uuid.ts`. Runs in
+ * the same pre-hydration head script as the theme init, before any
+ * application chunk executes.
+ */
+const secureContextPolyfillScript = `(function(){try{if(typeof crypto!=='undefined'&&typeof crypto.randomUUID!=='function'){crypto.randomUUID=function(){if(typeof crypto.getRandomValues==='function'){var b=new Uint8Array(16);crypto.getRandomValues(b);b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;var h=Array.prototype.map.call(b,function(x){return x.toString(16).padStart(2,'0')}).join('');return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);}return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,function(c){var r=Math.floor(Math.random()*16);return (c==='x'?r:(r&3)|8).toString(16);});};}}catch(e){}})();`;
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang='en' suppressHydrationWarning>
@@ -51,6 +64,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <head>
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: intentional theme-init inline script to prevent FOUC */}
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: insecure-context crypto.randomUUID polyfill, must run before app chunks */}
+        <script dangerouslySetInnerHTML={{ __html: secureContextPolyfillScript }} />
       </head>
       <body suppressHydrationWarning>
         <I18nProvider>
