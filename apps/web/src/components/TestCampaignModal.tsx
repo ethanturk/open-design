@@ -3,6 +3,7 @@ import {
 	TOUCHPOINT_COMPONENT_V2_SDK_VERSION,
 	TOUCHPOINT_COMPONENT_V2_WRAPPER_VERSION,
 } from "@open-design/contracts";
+import { randomUUID } from '../utils/uuid';
 import type {
 	TestRuntimeContext,
 	TestRuntimeDecision,
@@ -989,7 +990,7 @@ export function TestCampaignModal({
 		let context: TestContext | null = null;
 		let negotiatedMode: TestContextMode | null = inherited ? testContextMode(inherited.context) : null;
 		let round = 0;
-		const correlation = crypto.randomUUID();
+		const correlation = randomUUID();
 		const ownsSelection = () => selectionAuthority.current.compatible &&
 			selectionAuthority.current.owner === owner && selectionAuthority.current.locale === locale &&
 			!!selectedRef.current && sameTestDeployment(selectedRef.current, selected);
