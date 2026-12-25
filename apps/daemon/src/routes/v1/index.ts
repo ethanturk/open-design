@@ -91,7 +91,11 @@ export interface MobileV1Deps {
   db: any;
   design: { runs: any; getAppVersion(): string };
   paths: { PROJECTS_DIR: string };
-  http: { sendApiError: (res: Response, status: number, code: string, message: string, details?: Record<string, unknown>) => void };
+  http: {
+    sendApiError: (res: Response, status: number, code: string, message: string, details?: Record<string, unknown>) => void;
+    isLocalSameOrigin?: (req: Request, port: number | string | null | undefined) => boolean;
+    resolvedPortRef?: { current: number | string | null | undefined };
+  };
   createRun?: (req: Request, res: Response) => Promise<unknown>;
   oidc?: MobileOidcConfig | null;
   instanceId?: string;
@@ -206,6 +210,21 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
     oidc ? verifyOidcOwner(oidc, token) : Promise.resolve(null));
   const requireDevice = createRequireDeviceToken(deps.db);
   const instanceId = deps.instanceId ?? 'open-design-local';
+
+  // Key management: host approval (loopback/API token) or a same-origin
+  // browser request from the daemon-served UI.
+  const requireHostOrLocal: express.RequestHandler = (req, res, next) => {
+    let allowed = false;
+    try {
+      requireHostApproval(req, res, () => { allowed = true; });
+    } catch { /* fall through */ }
+    if (allowed) return next();
+    if (res.headersSent) return;
+    if (deps.http.isLocalSameOrigin?.(req, deps.http.resolvedPortRef?.current)) return next();
+    res.status(403).json({
+      error: { code: 'HOST_APPROVAL_REQUIRED', message: 'API key management requires the local host or the web UI' },
+    });
+  };
 
   async function authenticateEnrollment(req: Request, res: Response): Promise<string | null> {
     if (!oidc) {
@@ -331,7 +350,7 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
 
   // API keys: host-managed alternative to device enrollment. The raw key is
   // returned exactly once at creation; only its hash is stored.
-  app.post('/api/v1/api-keys', requireHostApproval, (req, res) => {
+  app.post('/api/v1/api-keys', requireHostOrLocal, (req, res) => {
     const label = typeof req.body?.label === 'string' ? req.body.label.trim() : '';
     if (!label) return err(deps, res, 400, 'BAD_REQUEST', 'label is required');
     const expiresAt = typeof req.body?.expiresAt === 'number' && req.body.expiresAt > Date.now()
@@ -340,11 +359,11 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
     res.status(201).json({ ...publicApiKey(key), apiKey });
   });
 
-  app.get('/api/v1/api-keys', requireHostApproval, (_req, res) => {
+  app.get('/api/v1/api-keys', requireHostOrLocal, (_req, res) => {
     res.json({ items: listMobileApiKeys(deps.db).map(publicApiKey) });
   });
 
-  app.delete('/api/v1/api-keys/:id', requireHostApproval, (req, res) => {
+  app.delete('/api/v1/api-keys/:id', requireHostOrLocal, (req, res) => {
     const key = revokeMobileApiKey(deps.db, String(req.params.id));
     if (!key) return err(deps, res, 404, 'API_KEY_NOT_FOUND', 'api key not found');
     res.json(publicApiKey(key));

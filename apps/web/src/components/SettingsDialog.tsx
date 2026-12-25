@@ -168,6 +168,7 @@ import { PetSettings } from './pet/PetSettings';
 import { McpClientSection } from './McpClientSection';
 import { DesignSystemsSection } from './DesignSystemsSection';
 import { PrivacySection } from './PrivacySection';
+import { ApiKeysSection } from './ApiKeysSection';
 import { ProjectLocationsSection } from './ProjectLocationsSection';
 import { RoutinesSection } from './RoutinesSection';
 import { SettingsWorkspaceSection } from './SettingsWorkspaceSection';
@@ -243,6 +244,7 @@ export type SettingsSection =
   | 'designSystems'
   | 'projectLocations'
   | 'memory'
+  | 'mobileApi'
   | 'privacy'
   // 'library' is consumed by the EntryShell library route — App opens it
   // via this same openSettings entry point, so SettingsSection must
@@ -3943,6 +3945,7 @@ export function SettingsDialog({
     },
     notifications: { title: t('settings.notifications'), subtitle: t('settings.notificationsHint') },
     privacy: { title: t('settings.privacy'), subtitle: t('settings.privacyHint') },
+    mobileApi: { title: 'Mobile API keys', subtitle: 'Phone & script access' },
     pet: { title: t('pet.title'), subtitle: t('pet.subtitle') },
     designSystems: {
       title: t('settings.designSystems'),
@@ -4444,6 +4447,17 @@ export function SettingsDialog({
               <span>
                 <strong>{t('settings.memory')}</strong>
                 <small>{t('settings.memoryHint')}</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`settings-nav-item${activeSection === 'mobileApi' ? ' active' : ''}`}
+              onClick={() => setActiveSection('mobileApi')}
+            >
+              <Icon name="key" size={18} />
+              <span>
+                <strong>Mobile API keys</strong>
+                <small>Phone &amp; script access</small>
               </span>
             </button>
             <button
@@ -6101,6 +6115,10 @@ export function SettingsDialog({
               chatAgentId={cfg.mode === 'daemon' ? cfg.agentId ?? null : null}
               chatModel={selectedMemoryChatModel}
             />
+          ) : null}
+
+          {activeSection === 'mobileApi' ? (
+            <ApiKeysSection />
           ) : null}
 
           {activeSection === 'privacy' ? (
