@@ -4,6 +4,7 @@ import {
   apiTokenFromEnv,
 } from '../api-token-auth.js';
 import { authenticateMobileDeviceToken } from '../services/mobile-devices.js';
+import { authenticateMobileApiKey } from '../services/mobile-api-keys.js';
 
 export interface MobileOidcConfig {
   issuer: string;
@@ -105,18 +106,23 @@ export function requireHostApproval(
   });
 }
 
-/** Authenticate a revocable device grant for every /api/v1 data route. */
+/** Authenticate an approved device grant or a personal API key (odk_). */
 export function createRequireDeviceToken(db: any): RequestHandler {
   return (req, res, next) => {
     const token = bearerToken(req);
     const device = token ? authenticateMobileDeviceToken(db, token) : null;
-    if (!device) {
+    if (device) {
+      (req as any).mobileDevice = device;
+      return next();
+    }
+    const apiKey = token ? authenticateMobileApiKey(db, token) : null;
+    if (!apiKey) {
       res.status(401).json({
-        error: { code: 'DEVICE_TOKEN_INVALID', message: 'a valid approved device token is required' },
+        error: { code: 'DEVICE_TOKEN_INVALID', message: 'a valid approved device token or API key is required' },
       });
       return;
     }
-    (req as any).mobileDevice = device;
+    (req as any).mobileApiKey = apiKey;
     next();
   };
 }

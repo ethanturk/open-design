@@ -569,6 +569,51 @@ describe('mobile v1 review fixes', () => {
   });
 });
 
+describe('mobile v1 API keys', () => {
+  it('creates a key host-side, uses it on data routes, and revokes it', async () => {
+    const created = await fetch(`${baseUrl}/api/v1/api-keys`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: 'iPhone' }),
+    });
+    expect(created.status).toBe(201);
+    const { apiKey, id, label } = await created.json() as any;
+    expect(apiKey.startsWith('odk_')).toBe(true);
+    expect(label).toBe('iPhone');
+    expect(apiKey).not.toContain(id);
+
+    const projects = await fetch(`${baseUrl}/api/v1/projects`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    expect(projects.status).toBe(200);
+    const projectIds = (await projects.json() as any).items.map((p: any) => p.id);
+    expect(projectIds).toContain('proj-personal');
+    expect(projectIds).not.toContain('proj-team');
+
+    const listed = await (await fetch(`${baseUrl}/api/v1/api-keys`)).json() as any;
+    expect(listed.items).toHaveLength(1);
+    expect(JSON.stringify(listed)).not.toContain(apiKey);
+
+    const revoked = await fetch(`${baseUrl}/api/v1/api-keys/${id}`, { method: 'DELETE' });
+    expect(revoked.status).toBe(200);
+    expect((await revoked.json() as any).active).toBe(false);
+
+    const after = await fetch(`${baseUrl}/api/v1/projects`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    expect(after.status).toBe(401);
+  });
+
+  it('rejects unknown keys and label-less creation', async () => {
+    expect((await fetch(`${baseUrl}/api/v1/projects`, {
+      headers: { Authorization: 'Bearer odk_bogus' },
+    })).status).toBe(401);
+    expect((await fetch(`${baseUrl}/api/v1/api-keys`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
+    })).status).toBe(400);
+  });
+});
+
 describe('verifyOidcOwner', () => {
   it('accepts only the pinned owner with an active token', async () => {
     const fakeFetch = async (_url: any, _init: any) => new Response(

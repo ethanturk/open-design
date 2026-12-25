@@ -80,6 +80,12 @@ import {
   revokeMobileDevice,
   type MobileDeviceRow,
 } from '../../services/mobile-devices.js';
+import {
+  createMobileApiKey,
+  listMobileApiKeys,
+  publicApiKey,
+  revokeMobileApiKey,
+} from '../../services/mobile-api-keys.js';
 
 export interface MobileV1Deps {
   db: any;
@@ -228,6 +234,8 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
         },
         '/api/v1/devices/{id}': { get: { security: [{ oidcToken: [] }], responses: { '200': { description: 'Enrollment status; issues the device token once after approval' } } }, delete: { security: [{ hostApproval: [] }], responses: { '200': { description: 'Revoke device' } } } },
         '/api/v1/devices/{id}/approve': { post: { security: [{ hostApproval: [] }], responses: { '200': { description: 'Approve pending device' } } } },
+        '/api/v1/api-keys': { post: { security: [{ hostApproval: [] }], responses: { '201': { description: 'Create API key (raw key returned once)' } } }, get: { security: [{ hostApproval: [] }], responses: { '200': { description: 'List API keys (hashes never exposed)' } } } },
+        '/api/v1/api-keys/{id}': { delete: { security: [{ hostApproval: [] }], responses: { '200': { description: 'Revoke API key' } } } },
         '/api/v1/projects': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Paged personal projects' } } }, post: { security: [{ deviceToken: [] }], responses: { '201': { description: 'Create project' } } } },
         '/api/v1/projects/{id}': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Project detail' } } }, patch: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Rename or set pendingPrompt only' } } } },
         '/api/v1/projects/{id}/conversations': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Conversations' } } }, post: { security: [{ deviceToken: [] }], responses: { '201': { description: 'Create an empty conversation' } } } },
@@ -273,7 +281,7 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
       },
       components: {
         securitySchemes: {
-          deviceToken: { type: 'http', scheme: 'bearer', description: 'Revocable approved device grant token (odm_...)' },
+          deviceToken: { type: 'http', scheme: 'bearer', description: 'Revocable approved device grant token (odm_...) or personal API key (odk_...)' },
           oidcToken: { type: 'http', scheme: 'bearer', description: 'Authentik owner access token, used only during enrollment' },
           hostApproval: { type: 'http', scheme: 'bearer', description: 'Loopback peer or daemon API token' },
         },
@@ -319,6 +327,27 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
     const device = revokeMobileDevice(deps.db, String(req.params.id));
     if (!device) return err(deps, res, 404, 'DEVICE_NOT_FOUND', 'device not found');
     res.json(devicePublic(device));
+  });
+
+  // API keys: host-managed alternative to device enrollment. The raw key is
+  // returned exactly once at creation; only its hash is stored.
+  app.post('/api/v1/api-keys', requireHostApproval, (req, res) => {
+    const label = typeof req.body?.label === 'string' ? req.body.label.trim() : '';
+    if (!label) return err(deps, res, 400, 'BAD_REQUEST', 'label is required');
+    const expiresAt = typeof req.body?.expiresAt === 'number' && req.body.expiresAt > Date.now()
+      ? req.body.expiresAt : null;
+    const { key, apiKey } = createMobileApiKey(deps.db, { label, expiresAt });
+    res.status(201).json({ ...publicApiKey(key), apiKey });
+  });
+
+  app.get('/api/v1/api-keys', requireHostApproval, (_req, res) => {
+    res.json({ items: listMobileApiKeys(deps.db).map(publicApiKey) });
+  });
+
+  app.delete('/api/v1/api-keys/:id', requireHostApproval, (req, res) => {
+    const key = revokeMobileApiKey(deps.db, String(req.params.id));
+    if (!key) return err(deps, res, 404, 'API_KEY_NOT_FOUND', 'api key not found');
+    res.json(publicApiKey(key));
   });
 
   app.get('/api/v1/bootstrap', requireDevice, (_req, res) => {
