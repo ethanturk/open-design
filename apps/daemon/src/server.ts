@@ -18371,6 +18371,10 @@ export async function startServer({
     http: httpDeps,
     previewScopes: projectPreviewScopes,
     exportDir: path.join(RUNTIME_DATA_DIR_CANONICAL, 'exports'),
+    brandsRoot: BRANDS_DIR,
+    generationJobs: designSystemGenerationJobs,
+    routineService,
+    dataDir: RUNTIME_DATA_DIR,
     catalogs: {
       detectAgents: () => detectAgents().catch(() => []),
       listAllSkills,

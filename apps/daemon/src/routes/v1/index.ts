@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, stat, unlink, writeFile, copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
@@ -8,19 +8,36 @@ import {
   deletePreviewComment,
   getConversation,
   getProject,
+  getRoutine,
   insertConversation,
   insertProject,
   listConversations,
   listMessages,
   listPreviewComments,
   listProjects,
+  listRoutines,
   markFileCommentsSeen,
   markProjectCommentsRead,
   updatePreviewCommentStatus,
+  updateRoutine,
   upsertPreviewComment,
   updateProject,
 } from '../../db.js';
 import { projectChatArtifactRefs } from '../../chat-artifacts/refs.js';
+import {
+  AUDIO_MODELS_BY_KIND,
+  IMAGE_MODELS,
+  MEDIA_PROVIDERS,
+  VIDEO_MODELS,
+} from '../../media/models.js';
+import { listMediaTasksByProject } from '../../media/tasks.js';
+import { listBrandSummaries, readBrandDetail } from '../../brands/index.js';
+import { getLibraryAsset, listLibraryAssets } from '../../library-store.js';
+import { resolveAssetBytesPath } from '../../library.js';
+import { buildMemoryTree } from '../../memory.js';
+import { listLiveArtifacts } from '../../live-artifacts/store.js';
+import { refreshLiveArtifact } from '../../live-artifacts/refresh-service.js';
+import { readAppConfig, writeAppConfig } from '../../app-config.js';
 import {
   listProjectFileVersions,
   readProjectFileVersion,
@@ -36,6 +53,7 @@ import {
   buildProjectArchive,
   deleteProjectFile,
   ensureProject,
+  ensureProjectSubdir,
   listFiles,
   mimeFor,
   renameProjectFile,
@@ -74,6 +92,16 @@ export interface MobileV1Deps {
   previewScopes?: ProjectPreviewScopeDeps;
   exportDir?: string;
   renderPdf?: (input: { projectId: string; fileName: string; metadata: any }) => Promise<Buffer>;
+  brandsRoot?: string;
+  generationJobs?: {
+    start: (input: Record<string, unknown>) => any;
+    get: (id: string) => any | null;
+  };
+  routineService?: {
+    runNow: (routineId: string) => Promise<any>;
+    rescheduleOne: (routineId: string) => void;
+  };
+  dataDir?: string;
   catalogs?: {
     detectAgents?: () => Promise<any[]>;
     listAllSkills?: () => Promise<any[]>;
@@ -222,6 +250,21 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
         '/api/v1/projects/{id}/exports': { post: { security: [{ deviceToken: [] }], responses: { '202': { description: 'Start a PDF/ZIP export job' } } } },
         '/api/v1/exports/{id}': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Export job status' } } } },
         '/api/v1/exports/{id}/download': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Download completed export' } } } },
+        '/api/v1/media/models': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Media model registry' } } } },
+        '/api/v1/projects/{id}/media/tasks': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Project media tasks' } } } },
+        '/api/v1/brands': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Brand summaries' } } } },
+        '/api/v1/brands/{id}': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Brand detail (whitelisted)' } } } },
+        '/api/v1/design-systems/generation-jobs': { post: { security: [{ deviceToken: [] }], responses: { '202': { description: 'Start design-system generation' } } } },
+        '/api/v1/design-systems/generation-jobs/{id}': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Generation job status' } } } },
+        '/api/v1/library/assets': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Library assets' } } } },
+        '/api/v1/projects/{id}/library/assets/{assetId}/apply': { post: { security: [{ deviceToken: [] }], responses: { '201': { description: 'Apply library asset into project' } } } },
+        '/api/v1/routines': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Routines' } } } },
+        '/api/v1/routines/{id}': { patch: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Pause/resume routine (enabled only)' } } } },
+        '/api/v1/routines/{id}/run': { post: { security: [{ deviceToken: [] }], responses: { '202': { description: 'Run routine now' } } } },
+        '/api/v1/memory/tree': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Memory tree (read-only)' } } } },
+        '/api/v1/projects/{id}/live-artifacts': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Live artifacts' } } } },
+        '/api/v1/projects/{id}/live-artifacts/{artifactId}/refresh': { post: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Refresh live artifact' } } } },
+        '/api/v1/preferences': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Allowlisted preferences' } } }, patch: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Update allowlisted preferences' } } } },
         '/api/v1/runs': { post: { security: [{ deviceToken: [] }], responses: { '202': { description: 'Start a run' } } } },
         '/api/v1/runs/{id}': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Run status' } } } },
         '/api/v1/runs/{id}/events': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'SSE run events' } } } },
@@ -1020,6 +1063,214 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
     res.setHeader('Content-Disposition', `attachment; filename="${job.filename ?? 'export'}"`);
     res.setHeader('Content-Length', String(info.size));
     createReadStream(job.filePath).pipe(res);
+  });
+
+  // ---------- Phase 4: media, brands, design systems, library ----------
+
+  app.get('/api/v1/media/models', requireDevice, (_req, res) => {
+    res.json({
+      providers: MEDIA_PROVIDERS,
+      image: IMAGE_MODELS,
+      video: VIDEO_MODELS,
+      audio: AUDIO_MODELS_BY_KIND,
+    });
+  });
+
+  app.get('/api/v1/projects/:id/media/tasks', requireDevice, (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    res.json({
+      items: listMediaTasksByProject(deps.db, project.id, { includeTerminal: true }).map((task: any) => ({
+        id: task.id,
+        projectId: task.projectId,
+        surface: task.surface,
+        model: task.model,
+        status: task.status,
+        startedAt: task.startedAt,
+        endedAt: task.endedAt,
+        error: task.error ?? null,
+      })),
+      nextCursor: null,
+      hasMore: false,
+    });
+  });
+
+  function brandProjection(brand: any) {
+    const meta = brand?.meta ?? {};
+    const detail = brand?.brand ?? {};
+    return {
+      id: meta.id ?? brand?.id,
+      status: meta.status ?? null,
+      designSystemId: meta.designSystemId ?? null,
+      sourceUrl: meta.sourceUrl ?? null,
+      createdAt: meta.createdAt ?? null,
+      updatedAt: meta.updatedAt ?? null,
+      name: detail.name ?? null,
+      tagline: detail.tagline ?? null,
+      colors: detail.colors ?? null,
+      typography: detail.typography ?? null,
+    };
+  }
+
+  app.get('/api/v1/brands', requireDevice, (_req, res) => {
+    if (!deps.brandsRoot) return err(deps, res, 503, 'BRANDS_UNAVAILABLE', 'brands are not wired');
+    res.json({ items: listBrandSummaries(deps.brandsRoot).map(brandProjection), nextCursor: null, hasMore: false });
+  });
+
+  app.get('/api/v1/brands/:id', requireDevice, (req, res) => {
+    if (!deps.brandsRoot) return err(deps, res, 503, 'BRANDS_UNAVAILABLE', 'brands are not wired');
+    const detail = readBrandDetail(deps.brandsRoot, String(req.params.id));
+    if (!detail) return err(deps, res, 404, 'BRAND_NOT_FOUND', 'brand not found');
+    res.json(brandProjection(detail));
+  });
+
+  app.post('/api/v1/design-systems/generation-jobs', requireDevice, (req, res) => {
+    if (!deps.generationJobs) return err(deps, res, 503, 'GENERATION_UNAVAILABLE', 'design-system generation is not wired');
+    const body = req.body ?? {};
+    if (typeof body.title !== 'string' || !body.title.trim()) {
+      return err(deps, res, 400, 'BAD_REQUEST', 'title is required');
+    }
+    const input: Record<string, unknown> = { title: body.title.trim() };
+    for (const key of ['summary', 'body', 'sourceNotes']) {
+      if (typeof body[key] === 'string') input[key] = body[key];
+    }
+    res.status(202).json({ job: deps.generationJobs.start(input) });
+  });
+
+  app.get('/api/v1/design-systems/generation-jobs/:id', requireDevice, (req, res) => {
+    if (!deps.generationJobs) return err(deps, res, 503, 'GENERATION_UNAVAILABLE', 'design-system generation is not wired');
+    const job = deps.generationJobs.get(String(req.params.id));
+    if (!job) return err(deps, res, 404, 'JOB_NOT_FOUND', 'generation job not found');
+    res.json({ job });
+  });
+
+  app.get('/api/v1/library/assets', requireDevice, (req, res) => {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+    const filter: Record<string, unknown> = { limit };
+    if (typeof req.query.q === 'string' && req.query.q) filter.q = req.query.q;
+    const assets = listLibraryAssets(deps.db, filter as any);
+    res.json({
+      items: assets.map((asset: any) => ({
+        id: asset.id,
+        kind: asset.kind,
+        mime: asset.mime,
+        width: asset.width,
+        height: asset.height,
+        size: asset.size,
+        caption: asset.caption ?? null,
+        tags: asset.tags ?? [],
+        createdAt: asset.createdAt,
+      })),
+      nextCursor: null,
+      hasMore: false,
+    });
+  });
+
+  app.post('/api/v1/projects/:id/library/assets/:assetId/apply', requireDevice, async (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    const asset = getLibraryAsset(deps.db, String(req.params.assetId));
+    if (!asset) return err(deps, res, 404, 'ASSET_NOT_FOUND', 'library asset not found');
+    const bytesPath = resolveAssetBytesPath(asset, deps.paths.PROJECTS_DIR);
+    if (!bytesPath) return err(deps, res, 409, 'ASSET_BYTES_UNAVAILABLE', 'asset bytes are not available');
+    try {
+      const { absDir, relDir } = await ensureProjectSubdir(deps.paths.PROJECTS_DIR, project.id, 'library', project.metadata);
+      const extension = (asset.mime ?? '').includes('/') ? `.${(asset.mime ?? '').split('/')[1]?.split('+')[0] ?? ''}` : '';
+      const name = `${String(asset.contentHash ?? asset.id).slice(0, 12)}${extension}`;
+      await copyFile(bytesPath, path.join(absDir, name));
+      res.status(201).json({ relPath: relDir ? `${relDir}/${name}` : name });
+    } catch (error: any) {
+      err(deps, res, 400, 'BAD_REQUEST', error?.message ?? 'apply failed');
+    }
+  });
+
+  // ---------- Phase 4: routines, memory, live artifacts, preferences ----------
+
+  function routineProjection(routine: any) {
+    const { context, ...safe } = routine;
+    return safe;
+  }
+
+  app.get('/api/v1/routines', requireDevice, (_req, res) => {
+    res.json({ items: listRoutines(deps.db).map(routineProjection), nextCursor: null, hasMore: false });
+  });
+
+  app.patch('/api/v1/routines/:id', requireDevice, (req, res) => {
+    const routine = getRoutine(deps.db, String(req.params.id));
+    if (!routine) return err(deps, res, 404, 'ROUTINE_NOT_FOUND', 'routine not found');
+    if (typeof req.body?.enabled !== 'boolean') {
+      return err(deps, res, 400, 'BAD_REQUEST', 'enabled (boolean) is the only mutable field');
+    }
+    const updated = updateRoutine(deps.db, routine.id, { enabled: req.body.enabled });
+    deps.routineService?.rescheduleOne(routine.id);
+    res.json(routineProjection(updated));
+  });
+
+  app.post('/api/v1/routines/:id/run', requireDevice, async (req, res) => {
+    const routine = getRoutine(deps.db, String(req.params.id));
+    if (!routine) return err(deps, res, 404, 'ROUTINE_NOT_FOUND', 'routine not found');
+    if (!deps.routineService) return err(deps, res, 503, 'ROUTINE_RUN_UNAVAILABLE', 'routine runs are not wired');
+    try {
+      const started = await deps.routineService.runNow(routine.id);
+      res.status(202).json(started);
+    } catch (error: any) {
+      err(deps, res, 409, 'ROUTINE_RUN_FAILED', error?.message ?? 'routine run failed');
+    }
+  });
+
+  app.get('/api/v1/memory/tree', requireDevice, async (_req, res) => {
+    if (!deps.dataDir) return err(deps, res, 503, 'MEMORY_UNAVAILABLE', 'memory is not wired');
+    res.json(await buildMemoryTree(deps.dataDir));
+  });
+
+  app.get('/api/v1/projects/:id/live-artifacts', requireDevice, async (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    const artifacts = await listLiveArtifacts({ projectsRoot: deps.paths.PROJECTS_DIR, projectId: project.id });
+    res.json({ items: artifacts, nextCursor: null, hasMore: false });
+  });
+
+  app.post('/api/v1/projects/:id/live-artifacts/:artifactId/refresh', requireDevice, async (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    try {
+      const result = await refreshLiveArtifact({
+        projectsRoot: deps.paths.PROJECTS_DIR,
+        projectId: project.id,
+        artifactId: String(req.params.artifactId),
+      });
+      res.json({ artifact: result.artifact, refresh: result.refresh });
+    } catch (error: any) {
+      err(deps, res, 400, 'BAD_REQUEST', error?.message ?? 'refresh failed');
+    }
+  });
+
+  const PREFERENCE_KEYS = [
+    'onboardingCompleted', 'agentId', 'agentModels', 'skillId', 'designSystemId',
+    'disabledSkills', 'disabledDesignSystems', 'telemetry', 'customInstructions',
+  ] as const;
+
+  app.get('/api/v1/preferences', requireDevice, async (_req, res) => {
+    if (!deps.dataDir) return err(deps, res, 503, 'PREFERENCES_UNAVAILABLE', 'preferences are not wired');
+    const config = await readAppConfig(deps.dataDir);
+    const out: Record<string, unknown> = {};
+    for (const key of PREFERENCE_KEYS) out[key] = (config as any)[key] ?? null;
+    res.json(out);
+  });
+
+  app.patch('/api/v1/preferences', requireDevice, async (req, res) => {
+    if (!deps.dataDir) return err(deps, res, 503, 'PREFERENCES_UNAVAILABLE', 'preferences are not wired');
+    const body = req.body ?? {};
+    const patch: Record<string, unknown> = {};
+    for (const key of PREFERENCE_KEYS) {
+      if (key in body) patch[key] = body[key];
+    }
+    if (!Object.keys(patch).length) return err(deps, res, 400, 'BAD_REQUEST', 'no allowlisted preference keys supplied');
+    await writeAppConfig(deps.dataDir, patch);
+    const config = await readAppConfig(deps.dataDir);
+    const out: Record<string, unknown> = {};
+    for (const key of PREFERENCE_KEYS) out[key] = (config as any)[key] ?? null;
+    res.json(out);
   });
 
   app.get('/api/v1/projects/:id/runs', requireDevice, (req, res) => {

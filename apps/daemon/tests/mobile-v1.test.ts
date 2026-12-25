@@ -65,6 +65,16 @@ beforeAll(async () => {
     },
     paths: { PROJECTS_DIR: path.join(dir, 'projects') },
     exportDir: path.join(dir, 'exports'),
+    brandsRoot: path.join(dir, 'brands'),
+    dataDir: path.join(dir, 'data'),
+    generationJobs: {
+      start: (input: any) => ({ id: 'gen-1', kind: 'generation', status: 'queued', progress: 0, steps: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), input }),
+      get: (id: string) => (id === 'gen-1' ? { id, kind: 'generation', status: 'running', progress: 10, steps: [] } : null),
+    },
+    routineService: {
+      runNow: async () => ({ runId: 'routine-run-1', status: 'started' }),
+      rescheduleOne: () => {},
+    },
     http: {
       sendApiError: (res, status, code, message) => res.status(status).json({ error: { code, message } }),
     },
@@ -459,6 +469,73 @@ describe('mobile v1 Phase 3: search, files, comments, exports', () => {
       body: JSON.stringify({ format: 'pdf' }),
     });
     expect(resp.status).toBe(501);
+  });
+});
+
+describe('mobile v1 Phase 4: media, brands, library, routines, memory, preferences', () => {
+  it('serves the media model registry and empty project media tasks', async () => {
+    const { token } = await enrollAndApprove('Media Phone');
+    const headers = { Authorization: `Bearer ${token}` };
+    const models = await (await fetch(`${baseUrl}/api/v1/media/models`, { headers })).json() as any;
+    expect(models.providers).toBeInstanceOf(Array);
+    expect(models.image).toBeInstanceOf(Array);
+    const tasks = await (await fetch(`${baseUrl}/api/v1/projects/proj-personal/media/tasks`, { headers })).json() as any;
+    expect(tasks.items).toEqual([]);
+  });
+
+  it('lists brands (empty) and 404s unknown brand detail', async () => {
+    const { token } = await enrollAndApprove('Brand Phone');
+    const headers = { Authorization: `Bearer ${token}` };
+    const listed = await (await fetch(`${baseUrl}/api/v1/brands`, { headers })).json() as any;
+    expect(listed.items).toEqual([]);
+    expect((await fetch(`${baseUrl}/api/v1/brands/nope`, { headers })).status).toBe(404);
+  });
+
+  it('starts and polls a design-system generation job', async () => {
+    const { token } = await enrollAndApprove('Gen Phone');
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const started = await fetch(`${baseUrl}/api/v1/design-systems/generation-jobs`, {
+      method: 'POST', headers, body: JSON.stringify({ title: 'Acme Brand', body: '# Brand', provenance: { sourceUrls: ['https://example.com'] } }),
+    });
+    expect(started.status).toBe(202);
+    const job = (await started.json() as any).job;
+    expect(job.id).toBe('gen-1');
+    expect(job.input).not.toHaveProperty('provenance');
+    const polled = await (await fetch(`${baseUrl}/api/v1/design-systems/generation-jobs/gen-1`, { headers })).json() as any;
+    expect(polled.job.status).toBe('running');
+    expect((await fetch(`${baseUrl}/api/v1/design-systems/generation-jobs`, { method: 'POST', headers, body: JSON.stringify({}) })).status).toBe(400);
+  });
+
+  it('lists library assets and rejects unknown asset apply', async () => {
+    const { token } = await enrollAndApprove('Library Phone');
+    const headers = { Authorization: `Bearer ${token}` };
+    const listed = await (await fetch(`${baseUrl}/api/v1/library/assets`, { headers })).json() as any;
+    expect(listed.items).toEqual([]);
+    const apply = await fetch(`${baseUrl}/api/v1/projects/proj-personal/library/assets/nope/apply`, {
+      method: 'POST', headers,
+    });
+    expect(apply.status).toBe(404);
+  });
+
+  it('lists routines, rejects unknown routine patch, and reads memory tree', async () => {
+    const { token } = await enrollAndApprove('Routine Phone');
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    expect((await (await fetch(`${baseUrl}/api/v1/routines`, { headers })).json() as any).items).toEqual([]);
+    expect((await fetch(`${baseUrl}/api/v1/routines/nope`, { method: 'PATCH', headers, body: JSON.stringify({ enabled: false }) })).status).toBe(404);
+    expect((await fetch(`${baseUrl}/api/v1/memory/tree`, { headers })).status).toBe(200);
+  });
+
+  it('reads and writes only allowlisted preferences', async () => {
+    const { token } = await enrollAndApprove('Prefs Phone');
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const read = await (await fetch(`${baseUrl}/api/v1/preferences`, { headers })).json() as any;
+    expect(read).not.toHaveProperty('agentCliEnv');
+    expect(read).not.toHaveProperty('installationId');
+    const written = await (await fetch(`${baseUrl}/api/v1/preferences`, {
+      method: 'PATCH', headers, body: JSON.stringify({ agentId: 'claude', agentCliEnv: { SECRET: 'x' } }),
+    })).json() as any;
+    expect(written.agentId).toBe('claude');
+    expect(written).not.toHaveProperty('agentCliEnv');
   });
 });
 
