@@ -684,6 +684,8 @@ export interface RegisterRunRoutesDeps {
    * instance around their injected run registry.
    */
   internalRuns?: InternalRunCreationService<RunCreateMeta, ChatRun>;
+  /** Test/mobile adapter hook: exposes the same handler POST /api/runs uses. */
+  onRunCreateRegistered?: (handler: (req: ApiRequest, res: ApiResponse) => Promise<unknown>) => void;
   /**
    * Workspace-identity gate for POST /api/runs and POST /api/chat — this
    * file's two "create a run" entry points. Until this fix both had ZERO
@@ -2918,6 +2920,7 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
   };
 
   registerRunCreateRoute(app, handleRunCreate, sendApiError);
+  ctx.onRunCreateRegistered?.(handleRunCreate);
 
   // Restart-safety probe for the desktop updater. `GET /api/runs` refuses an
   // unscoped listing once any run belongs to a Workspace-bound project, so a

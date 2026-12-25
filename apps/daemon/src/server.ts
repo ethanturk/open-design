@@ -921,6 +921,7 @@ import { registerHandoffRoutes } from './routes/handoff.js';
 import { TranscriptExportLockedError } from './transcript-export.js';
 import { registerChatRoutes } from './routes/chat.js';
 import { registerRunRoutes } from './routes/runs.js';
+import { registerMobileV1Routes } from './routes/v1/index.js';
 import { composeRunTerminalHooks, createRunNoticeLog } from './runtimes/run-notices.js';
 import { registerStrategyRolloutRoutes } from './routes/strategy-rollout.js';
 import { registerTerminalRoutes } from './routes/terminal.js';
@@ -18279,6 +18280,8 @@ export async function startServer({
     };
   });
 
+  let mobileRunCreateHandler: ((req: any, res: any) => Promise<unknown>) | null = null;
+
   registerRunRoutes(app, {
     db,
     design,
@@ -18355,6 +18358,19 @@ export async function startServer({
       },
     },
     authorizeProjectRequest,
+    onRunCreateRegistered: (handler) => {
+      mobileRunCreateHandler = handler;
+    },
+  });
+
+  registerMobileV1Routes(app, {
+    db,
+    design,
+    paths: { PROJECTS_DIR },
+    http: httpDeps,
+    createRun: (req, res) => mobileRunCreateHandler
+      ? mobileRunCreateHandler(req, res)
+      : Promise.reject(new Error('run creation not ready')),
   });
 
   // Each routine fire resolves an agent, prepares project/conversation state,
