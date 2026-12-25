@@ -76,7 +76,7 @@ beforeAll(async () => {
       expiresAt: () => Date.now() + 3_600_000,
       documentExpiresAt: () => Date.now() + 3_600_000,
       renew: () => Date.now() + 3_600_000,
-      validate: () => true,
+      validate: (_projectId: string, scope: string) => scope !== 'expired-scope',
       resolve: () => null,
     },
     catalogs: {
@@ -235,8 +235,15 @@ describe('mobile v1 Phase 2: catalogs, edits, previews', () => {
     expect(skills.items[0].hasBody).toBe(true);
     const systems = await (await fetch(`${baseUrl}/api/v1/catalog/design-systems`, { headers })).json() as any;
     expect(systems.items[0]).not.toHaveProperty('provenance');
-    const templates = await (await fetch(`${baseUrl}/api/v1/catalog/prompt-templates`, { headers })).json() as any;
-    expect(templates.items[0]).not.toHaveProperty('prompt');
+    expect(systems.items[0]).not.toHaveProperty('body');
+    expect(systems.items[0]).not.toHaveProperty('workspaceId');
+    const templates = await (await fetch(`${baseUrl}/api/v1/catalog/design-templates`, { headers })).json() as any;
+    expect(templates.items).toEqual([]);
+    const plugins = await (await fetch(`${baseUrl}/api/v1/catalog/plugins`, { headers })).json() as any;
+    expect(plugins.items[0]).not.toHaveProperty('fsPath');
+    expect(plugins.items[0]).not.toHaveProperty('resolvedSource');
+    const promptTemplates = await (await fetch(`${baseUrl}/api/v1/catalog/prompt-templates`, { headers })).json() as any;
+    expect(promptTemplates.items[0]).not.toHaveProperty('prompt');
     const bad = await fetch(`${baseUrl}/api/v1/catalog/nope`, { headers });
     expect(bad.status).toBe(400);
   });
@@ -253,6 +260,15 @@ describe('mobile v1 Phase 2: catalogs, edits, previews', () => {
       method: 'PATCH', headers, body: JSON.stringify({ metadata: { kind: 'x' } }),
     });
     expect(bad.status).toBe(400);
+    const badSkill = await fetch(`${baseUrl}/api/v1/projects/proj-personal`, {
+      method: 'PATCH', headers, body: JSON.stringify({ skillId: 'skill-1' }),
+    });
+    expect(badSkill.status).toBe(400);
+    const prompt = await fetch(`${baseUrl}/api/v1/projects/proj-personal`, {
+      method: 'PATCH', headers, body: JSON.stringify({ pendingPrompt: 'Draft a deck' }),
+    });
+    expect(prompt.status).toBe(200);
+    expect((await prompt.json() as any).pendingPrompt).toBe('Draft a deck');
   });
 
   it('creates empty conversations only', async () => {
@@ -267,6 +283,14 @@ describe('mobile v1 Phase 2: catalogs, edits, previews', () => {
       method: 'POST', headers, body: JSON.stringify({ seedFromConversationId: 'conv-1' }),
     });
     expect(fork.status).toBe(400);
+    const forkAfter = await fetch(`${baseUrl}/api/v1/projects/proj-personal/conversations`, {
+      method: 'POST', headers, body: JSON.stringify({ forkAfterMessageId: 'msg-1' }),
+    });
+    expect(forkAfter.status).toBe(400);
+    const seeded = await fetch(`${baseUrl}/api/v1/projects/proj-personal/conversations`, {
+      method: 'POST', headers, body: JSON.stringify({ seedMessages: [{ role: 'user', content: 'forged' }] }),
+    });
+    expect(seeded.status).toBe(400);
   });
 
   it('mints a preview scope for an existing file and rejects stale revisions', async () => {
@@ -297,6 +321,38 @@ describe('mobile v1 Phase 2: catalogs, edits, previews', () => {
     );
     expect(resp.status).toBe(200);
     expect((await resp.json() as any).items).toEqual([]);
+    const wrongProject = await fetch(
+      `${baseUrl}/api/v1/projects/proj-team/conversations/conv-1/messages/msg-1/artifacts`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    expect(wrongProject.status).toBe(404);
+    const unknownMessage = await fetch(
+      `${baseUrl}/api/v1/projects/proj-personal/conversations/conv-1/messages/nope/artifacts`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    expect(unknownMessage.status).toBe(404);
+  });
+
+  it('renews a valid preview scope and 410s an expired one', async () => {
+    const { token } = await enrollAndApprove('Renew Phone');
+    const headers = { Authorization: `Bearer ${token}` };
+    const renewed = await fetch(`${baseUrl}/api/v1/projects/proj-personal/preview/scope-1/renew`, {
+      method: 'POST', headers,
+    });
+    expect(renewed.status).toBe(200);
+    expect((await renewed.json() as any).expiresAt).toBeGreaterThan(Date.now());
+    const expired = await fetch(`${baseUrl}/api/v1/projects/proj-personal/preview/expired-scope/renew`, {
+      method: 'POST', headers,
+    });
+    expect(expired.status).toBe(410);
+  });
+
+  it('requires a device token on the new Phase 2 routes', async () => {
+    expect((await fetch(`${baseUrl}/api/v1/agents`)).status).toBe(401);
+    expect((await fetch(`${baseUrl}/api/v1/catalog/skills`)).status).toBe(401);
+    expect((await fetch(`${baseUrl}/api/v1/projects/proj-personal/preview`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file: 'index.html' }),
+    })).status).toBe(401);
   });
 });
 
