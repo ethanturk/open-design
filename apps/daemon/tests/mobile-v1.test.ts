@@ -64,6 +64,7 @@ beforeAll(async () => {
       },
     },
     paths: { PROJECTS_DIR: path.join(dir, 'projects') },
+    exportDir: path.join(dir, 'exports'),
     http: {
       sendApiError: (res, status, code, message) => res.status(status).json({ error: { code, message } }),
     },
@@ -353,6 +354,111 @@ describe('mobile v1 Phase 2: catalogs, edits, previews', () => {
     expect((await fetch(`${baseUrl}/api/v1/projects/proj-personal/preview`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file: 'index.html' }),
     })).status).toBe(401);
+  });
+});
+
+describe('mobile v1 Phase 3: search, files, comments, exports', () => {
+  it('searches project files with bounded hits', async () => {
+    const { token } = await enrollAndApprove('Search Phone');
+    const resp = await fetch(`${baseUrl}/api/v1/projects/proj-personal/search?q=Launch&limit=5`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(resp.status).toBe(200);
+    const body = await resp.json() as any;
+    expect(body.items[0]).toMatchObject({ path: 'index.html', line: 1 });
+    const empty = await fetch(`${baseUrl}/api/v1/projects/proj-personal/search`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(empty.status).toBe(400);
+  });
+
+  it('requires If-Match for rename and delete', async () => {
+    const { token } = await enrollAndApprove('Edit Files Phone');
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const noPrecondition = await fetch(`${baseUrl}/api/v1/projects/proj-personal/files/index.html`, {
+      method: 'PATCH', headers, body: JSON.stringify({ path: 'home.html' }),
+    });
+    expect(noPrecondition.status).toBe(428);
+    const stale = await fetch(`${baseUrl}/api/v1/projects/proj-personal/files/index.html`, {
+      method: 'PATCH', headers: { ...headers, 'If-Match': '"1-1"' }, body: JSON.stringify({ path: 'home.html' }),
+    });
+    expect(stale.status).toBe(412);
+  });
+
+  it('lists versions for HTML files and rejects non-HTML', async () => {
+    const { token } = await enrollAndApprove('Versions Phone');
+    const headers = { Authorization: `Bearer ${token}` };
+    const listed = await fetch(`${baseUrl}/api/v1/projects/proj-personal/files/index.html/versions`, { headers });
+    expect(listed.status).toBe(200);
+    expect((await listed.json() as any).items).toEqual([]);
+    const bad = await fetch(`${baseUrl}/api/v1/projects/proj-personal/files/notes.txt/versions`, { headers });
+    expect(bad.status).toBe(400);
+  });
+
+  it('creates, lists, resolves and deletes comments', async () => {
+    const { token } = await enrollAndApprove('Comment Phone');
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const created = await fetch(`${baseUrl}/api/v1/projects/proj-personal/conversations/conv-1/comments`, {
+      method: 'POST', headers,
+      body: JSON.stringify({
+        target: { filePath: 'index.html', elementId: 'h1', selector: 'h1', label: 'Heading' },
+        note: 'Make this bigger',
+      }),
+    });
+    expect(created.status).toBe(201);
+    const comment = await created.json() as any;
+    expect(comment.note).toBe('Make this bigger');
+    expect(comment).not.toHaveProperty('authorMemberId');
+
+    const listed = await (await fetch(
+      `${baseUrl}/api/v1/projects/proj-personal/conversations/conv-1/comments`, { headers })).json() as any;
+    expect(listed.items).toHaveLength(1);
+
+    const resolved = await fetch(
+      `${baseUrl}/api/v1/projects/proj-personal/conversations/conv-1/comments/${comment.id}`,
+      { method: 'PATCH', headers, body: JSON.stringify({ status: 'resolved' }) });
+    expect((await resolved.json() as any).status).toBe('resolved');
+
+    const badStatus = await fetch(
+      `${baseUrl}/api/v1/projects/proj-personal/conversations/conv-1/comments/${comment.id}`,
+      { method: 'PATCH', headers, body: JSON.stringify({ status: 'applying' }) });
+    expect(badStatus.status).toBe(400);
+
+    const deleted = await fetch(
+      `${baseUrl}/api/v1/projects/proj-personal/conversations/conv-1/comments/${comment.id}`,
+      { method: 'DELETE', headers });
+    expect(deleted.status).toBe(200);
+  });
+
+  it('runs a ZIP export job to completion and serves the download', async () => {
+    const { token } = await enrollAndApprove('Export Phone');
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const created = await fetch(`${baseUrl}/api/v1/projects/proj-personal/exports`, {
+      method: 'POST', headers, body: JSON.stringify({ format: 'zip' }),
+    });
+    expect(created.status).toBe(202);
+    const job = await created.json() as any;
+    let status = job.status;
+    for (let attempt = 0; attempt < 20 && status !== 'succeeded'; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      status = (await (await fetch(`${baseUrl}/api/v1/exports/${job.id}`, { headers })).json() as any).status;
+    }
+    expect(status).toBe('succeeded');
+    const download = await fetch(`${baseUrl}/api/v1/exports/${job.id}/download`, { headers });
+    expect(download.status).toBe(200);
+    expect(download.headers.get('content-type')).toBe('application/zip');
+    const bytes = Buffer.from(await download.arrayBuffer());
+    expect(bytes.subarray(0, 2).toString()).toBe('PK');
+  });
+
+  it('fails fast on PDF without a renderer', async () => {
+    const { token } = await enrollAndApprove('Pdf Phone');
+    const resp = await fetch(`${baseUrl}/api/v1/projects/proj-personal/exports`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ format: 'pdf' }),
+    });
+    expect(resp.status).toBe(501);
   });
 });
 

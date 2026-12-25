@@ -1,21 +1,48 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
-import type { Express, Request, Response, NextFunction } from 'express';
+import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import {
+  deletePreviewComment,
   getConversation,
   getProject,
   insertConversation,
   insertProject,
   listConversations,
   listMessages,
+  listPreviewComments,
   listProjects,
+  markFileCommentsSeen,
+  markProjectCommentsRead,
+  updatePreviewCommentStatus,
+  upsertPreviewComment,
   updateProject,
 } from '../../db.js';
 import { projectChatArtifactRefs } from '../../chat-artifacts/refs.js';
+import {
+  listProjectFileVersions,
+  readProjectFileVersion,
+} from '../../project-file-versions.js';
+import {
+  createExportJob,
+  deleteExportJob,
+  getExportJob,
+  updateExportJob,
+} from '../../services/export-jobs.js';
 import type { ProjectPreviewScopeDeps } from '../../server-context.js';
-import { ensureProject, listFiles, mimeFor, resolveProjectFilePath, writeProjectFile } from '../../projects.js';
+import {
+  buildProjectArchive,
+  deleteProjectFile,
+  ensureProject,
+  listFiles,
+  mimeFor,
+  renameProjectFile,
+  resolveProjectFilePath,
+  searchProjectFiles,
+  writeProjectFile,
+} from '../../projects.js';
 import type { V1Grant } from '@open-design/contracts';
 import {
   bearerToken,
@@ -45,6 +72,8 @@ export interface MobileV1Deps {
   instanceId?: string;
   verifyOwner?: (token: string) => Promise<{ sub: string } | null>;
   previewScopes?: ProjectPreviewScopeDeps;
+  exportDir?: string;
+  renderPdf?: (input: { projectId: string; fileName: string; metadata: any }) => Promise<Buffer>;
   catalogs?: {
     detectAgents?: () => Promise<any[]>;
     listAllSkills?: () => Promise<any[]>;
@@ -57,7 +86,7 @@ export interface MobileV1Deps {
 
 const GRANTS: V1Grant[] = [
   'projects:read', 'projects:write', 'runs:read', 'runs:start', 'runs:control',
-  'files:read', 'files:write',
+  'files:read', 'files:write', 'comments:write', 'exports:create',
 ];
 
 const upload = multer({
@@ -244,7 +273,7 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
       serverTime: Date.now(),
       ownerConfigured: Boolean(oidc),
       grants: GRANTS,
-      features: { generation: Boolean(deps.createRun), uploads: true, previews: Boolean(deps.previewScopes), exports: false },
+      features: { generation: Boolean(deps.createRun), uploads: true, previews: Boolean(deps.previewScopes), exports: Boolean(deps.exportDir) },
       uploadConstraints: { maxFilesPerRequest: 8, maxFileBytes: 25 * 1024 * 1024 },
     });
   });
@@ -601,6 +630,385 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
     }
     res.setHeader('Content-Length', String(info.size));
     createReadStream(resolved.filePath).pipe(res);
+  });
+
+  // ---------- Phase 3: search, file edits, versions ----------
+
+  app.get('/api/v1/projects/:id/search', requireDevice, async (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!q) return err(deps, res, 400, 'BAD_REQUEST', 'q is required');
+    const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
+    const offset = Math.max(Number(req.query.cursor) || 0, 0);
+    const pattern = typeof req.query.pattern === 'string' && req.query.pattern ? req.query.pattern : undefined;
+    const matches = await searchProjectFiles(deps.paths.PROJECTS_DIR, project.id, q, {
+      max: offset + limit + 1,
+      pattern,
+      metadata: project.metadata,
+    }).catch(() => []);
+    const page = matches.slice(offset, offset + limit);
+    res.json({
+      items: page.map((match: any) => ({
+        path: match.file ?? match.path,
+        line: Number(match.line),
+        snippet: String(match.snippet ?? ''),
+      })),
+      nextCursor: matches.length > offset + limit ? String(offset + limit) : null,
+      hasMore: matches.length > offset + limit,
+    });
+  });
+
+  async function requireIfMatch(req: Request, res: Response, project: any, file: string): Promise<boolean> {
+    const ifMatch = typeof req.headers['if-match'] === 'string' ? req.headers['if-match'] : null;
+    if (!ifMatch) {
+      err(deps, res, 428, 'PRECONDITION_REQUIRED', 'If-Match with the current file ETag is required');
+      return false;
+    }
+    let resolved: Awaited<ReturnType<typeof resolveProjectFilePath>>;
+    try {
+      resolved = await resolveProjectFilePath(deps.paths.PROJECTS_DIR, project.id, file, project.metadata);
+    } catch {
+      err(deps, res, 404, 'FILE_NOT_FOUND', 'file not found');
+      return false;
+    }
+    if (ifMatch.replace(/^"|"$/g, '') !== `${resolved.mtime}-${resolved.size}`) {
+      err(deps, res, 412, 'REVISION_CONFLICT', 'file changed since the requested revision');
+      return false;
+    }
+    return true;
+  }
+
+  function fileDescriptor(file: any) {
+    return {
+      id: file.path ?? file.name,
+      path: file.path ?? file.name,
+      name: file.name,
+      mime: file.mime ?? mimeFor(file.path ?? file.name),
+      size: Number(file.size ?? 0),
+      mtime: Number(file.mtime),
+      revision: Number(file.mtime),
+    };
+  }
+
+  app.patch(/^\/api\/v1\/projects\/([^/]+)\/files\/(.+)$/, requireDevice, async (req, res) => {
+    const project = requirePersonalProject(deps, res, decodeURIComponent(req.params[0] ?? ''));
+    if (!project) return;
+    const file = decodeURIComponent(req.params[1] ?? '');
+    if (file.split('/').includes('.file-versions') || file.endsWith('.artifact.json')) {
+      return err(deps, res, 400, 'BAD_REQUEST', 'internal file paths are not editable');
+    }
+    if (!(await requireIfMatch(req, res, project, file))) return;
+    const target = typeof req.body?.path === 'string' ? req.body.path.trim() : '';
+    if (!target) return err(deps, res, 400, 'BAD_REQUEST', 'path is required');
+    if (target.split('/').includes('.file-versions')) return err(deps, res, 400, 'BAD_REQUEST', 'invalid target path');
+    try {
+      const result = await renameProjectFile(deps.paths.PROJECTS_DIR, project.id, file, target, project.metadata);
+      res.json({ oldName: file, newName: target, file: fileDescriptor(result.file) });
+    } catch (error: any) {
+      if (error?.code === 'EEXIST') return err(deps, res, 409, 'FILE_EXISTS', 'target file already exists');
+      if (error?.code === 'ENOENT') return err(deps, res, 404, 'FILE_NOT_FOUND', 'file not found');
+      err(deps, res, 400, 'BAD_REQUEST', error?.message ?? 'rename failed');
+    }
+  });
+
+  app.delete(/^\/api\/v1\/projects\/([^/]+)\/files\/(.+)$/, requireDevice, async (req, res) => {
+    const project = requirePersonalProject(deps, res, decodeURIComponent(req.params[0] ?? ''));
+    if (!project) return;
+    const file = decodeURIComponent(req.params[1] ?? '');
+    if (file.split('/').includes('.file-versions') || file.endsWith('.artifact.json')) {
+      return err(deps, res, 400, 'BAD_REQUEST', 'internal file paths are not deletable');
+    }
+    if (!(await requireIfMatch(req, res, project, file))) return;
+    try {
+      await deleteProjectFile(deps.paths.PROJECTS_DIR, project.id, file, project.metadata);
+      res.json({ ok: true });
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') return err(deps, res, 404, 'FILE_NOT_FOUND', 'file not found');
+      err(deps, res, 400, 'BAD_REQUEST', error?.message ?? 'delete failed');
+    }
+  });
+
+  app.put(/^\/api\/v1\/projects\/([^/]+)\/files\/(.+)\/content$/, requireDevice, express.raw({ type: '*/*', limit: '25mb' }), async (req, res) => {
+    const project = requirePersonalProject(deps, res, decodeURIComponent(req.params[0] ?? ''));
+    if (!project) return;
+    const file = decodeURIComponent(req.params[1] ?? '');
+    if (file.split('/').includes('.file-versions') || file.endsWith('.artifact.json')) {
+      return err(deps, res, 400, 'BAD_REQUEST', 'internal file paths are not editable');
+    }
+    const exists = await resolveProjectFilePath(deps.paths.PROJECTS_DIR, project.id, file, project.metadata).then(() => true).catch(() => false);
+    if (exists && !(await requireIfMatch(req, res, project, file))) return;
+    const body = req.body;
+    if (!Buffer.isBuffer(body) && typeof body !== 'string') {
+      return err(deps, res, 400, 'BAD_REQUEST', 'raw bytes or text body required');
+    }
+    try {
+      const written = await writeProjectFile(deps.paths.PROJECTS_DIR, project.id, file, body, { overwrite: exists }, project.metadata);
+      res.json(fileDescriptor(written));
+    } catch (error: any) {
+      if (error?.code === 'EEXIST') return err(deps, res, 409, 'FILE_EXISTS', 'file already exists');
+      err(deps, res, 400, 'BAD_REQUEST', error?.message ?? 'write failed');
+    }
+  });
+
+  app.get(/^\/api\/v1\/projects\/([^/]+)\/files\/(.+)\/versions$/, requireDevice, async (req, res) => {
+    const project = requirePersonalProject(deps, res, decodeURIComponent(req.params[0] ?? ''));
+    if (!project) return;
+    const file = decodeURIComponent(req.params[1] ?? '');
+    if (!file.toLowerCase().endsWith('.html')) return err(deps, res, 400, 'BAD_REQUEST', 'version history is available for HTML files only');
+    try {
+      const versions = await listProjectFileVersions(deps.paths.PROJECTS_DIR, project.id, file, project.metadata);
+      res.json({ items: versions.map((version: any) => ({
+        id: version.id,
+        version: version.version,
+        createdAt: version.createdAt,
+        current: Boolean(version.current),
+      })), nextCursor: null, hasMore: false });
+    } catch {
+      err(deps, res, 404, 'FILE_NOT_FOUND', 'file not found');
+    }
+  });
+
+  app.get(/^\/api\/v1\/projects\/([^/]+)\/files\/(.+)\/versions\/([^/]+)$/, requireDevice, async (req, res) => {
+    const project = requirePersonalProject(deps, res, decodeURIComponent(req.params[0] ?? ''));
+    if (!project) return;
+    const file = decodeURIComponent(req.params[1] ?? '');
+    if (!file.toLowerCase().endsWith('.html')) return err(deps, res, 400, 'BAD_REQUEST', 'version history is available for HTML files only');
+    try {
+      const { version, content } = await readProjectFileVersion(deps.paths.PROJECTS_DIR, project.id, file, decodeURIComponent(req.params[2] ?? ''), project.metadata);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.json({ id: version.id, version: version.version, createdAt: version.createdAt, current: Boolean(version.current), content });
+    } catch {
+      err(deps, res, 404, 'VERSION_NOT_FOUND', 'version not found');
+    }
+  });
+
+  // ---------- Phase 3: comments ----------
+
+  const COMMENT_SAFE_FIELDS = [
+    'id', 'projectId', 'conversationId', 'filePath', 'elementId', 'selector', 'label',
+    'text', 'position', 'htmlHint', 'note', 'attachments', 'status', 'createdAt',
+    'updatedAt', 'pinSeq', 'anchoredVersion', 'slideIndex', 'selectionKind', 'memberCount', 'authorDisplayName',
+  ] as const;
+
+  function commentProjection(comment: any) {
+    const out: Record<string, unknown> = {};
+    for (const field of COMMENT_SAFE_FIELDS) {
+      if (comment[field] !== undefined) out[field] = comment[field];
+    }
+    return out;
+  }
+
+  function requireConversation(req: Request, res: Response, project: any) {
+    const conversation = getConversation(deps.db, String(req.params.cid));
+    if (!conversation || conversation.projectId !== project.id) {
+      err(deps, res, 404, 'CONVERSATION_NOT_FOUND', 'conversation not found for project');
+      return null;
+    }
+    return conversation;
+  }
+
+  app.get('/api/v1/projects/:id/conversations/:cid/comments', requireDevice, (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    const conversation = requireConversation(req, res, project);
+    if (!conversation) return;
+    const comments = listPreviewComments(deps.db, project.id, conversation.id, { includeProjectAnchor: true });
+    res.json({ items: comments.map(commentProjection), nextCursor: null, hasMore: false });
+  });
+
+  app.post('/api/v1/projects/:id/conversations/:cid/comments', requireDevice, (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    const conversation = requireConversation(req, res, project);
+    if (!conversation) return;
+    const body = req.body ?? {};
+    if (JSON.stringify(body).length > 64 * 1024) return err(deps, res, 413, 'PAYLOAD_TOO_LARGE', 'comment is too large');
+    const { target, note, attachments, id } = body;
+    if (!target || typeof note !== 'string' && !attachments) {
+      return err(deps, res, 400, 'BAD_REQUEST', 'target and note (or attachments) are required');
+    }
+    try {
+      const comment = upsertPreviewComment(deps.db, project.id, conversation.id, {
+        ...(typeof id === 'string' ? { id } : {}),
+        target, note: typeof note === 'string' ? note : '', ...(attachments ? { attachments } : {}),
+      });
+      res.status(id ? 200 : 201).json(commentProjection(comment));
+    } catch (error: any) {
+      err(deps, res, 400, 'BAD_REQUEST', error?.message ?? 'invalid comment');
+    }
+  });
+
+  app.patch('/api/v1/projects/:id/conversations/:cid/comments/:commentId', requireDevice, (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    const conversation = requireConversation(req, res, project);
+    if (!conversation) return;
+    if (!['open', 'resolved'].includes(req.body?.status)) {
+      return err(deps, res, 400, 'BAD_REQUEST', 'status must be open or resolved');
+    }
+    const updated = updatePreviewCommentStatus(deps.db, project.id, conversation.id, String(req.params.commentId), req.body.status);
+    if (!updated) return err(deps, res, 404, 'COMMENT_NOT_FOUND', 'comment not found');
+    res.json(commentProjection(updated));
+  });
+
+  app.delete('/api/v1/projects/:id/conversations/:cid/comments/:commentId', requireDevice, (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    const conversation = requireConversation(req, res, project);
+    if (!conversation) return;
+    const deleted = deletePreviewComment(deps.db, project.id, conversation.id, String(req.params.commentId));
+    if (!deleted) return err(deps, res, 404, 'COMMENT_NOT_FOUND', 'comment not found');
+    res.json({ ok: true });
+  });
+
+  app.put('/api/v1/projects/:id/comments/read', requireDevice, (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    const body = req.body ?? {};
+    if (typeof body.filePath === 'string' && Array.isArray(body.ids)) {
+      markFileCommentsSeen(deps.db, project.id, 'local', body.filePath, body.ids.slice(0, 500).map(String));
+    } else {
+      markProjectCommentsRead(deps.db, project.id, 'local', Date.now());
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/v1/projects/:id/conversations/:cid/comments/revise', requireDevice, async (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    const conversation = requireConversation(req, res, project);
+    if (!conversation) return;
+    if (!deps.createRun) return err(deps, res, 503, 'RUN_CREATION_UNAVAILABLE', 'run creation is not wired');
+    const ids = Array.isArray(req.body?.commentIds) ? req.body.commentIds.filter((id: unknown) => typeof id === 'string') : [];
+    if (!ids.length) return err(deps, res, 400, 'BAD_REQUEST', 'commentIds is required');
+    if (typeof req.body?.clientRequestId !== 'string' || !req.body.clientRequestId) {
+      return err(deps, res, 400, 'BAD_REQUEST', 'clientRequestId is required');
+    }
+    const comments = listPreviewComments(deps.db, project.id, conversation.id, { includeProjectAnchor: true })
+      .filter((comment: any) => ids.includes(comment.id));
+    if (!comments.length) return err(deps, res, 404, 'COMMENT_NOT_FOUND', 'no selected comments found');
+    const commentAttachments = comments.map((comment: any) => ({
+      filePath: comment.filePath,
+      elementId: comment.elementId,
+      selector: comment.selector,
+      label: comment.label,
+      comment: comment.note ?? comment.text ?? '',
+      position: comment.position,
+      selectionKind: comment.selectionKind,
+    }));
+    req.body = {
+      projectId: project.id,
+      conversationId: conversation.id,
+      clientRequestId: req.body.clientRequestId,
+      message: typeof req.body.message === 'string' && req.body.message.trim()
+        ? req.body.message.trim()
+        : 'Apply the attached review comments.',
+      ...(typeof req.body.agentId === 'string' ? { agentId: req.body.agentId } : {}),
+      commentAttachments,
+    };
+    await deps.createRun(req, res);
+    for (const comment of comments) {
+      updatePreviewCommentStatus(deps.db, project.id, conversation.id, comment.id, 'attached');
+    }
+  });
+
+  // ---------- Phase 3: export jobs ----------
+
+  const EXPORT_TTL_MS = 24 * 60 * 60 * 1000;
+
+  function exportJobPublic(job: any) {
+    return {
+      id: job.id,
+      projectId: job.projectId,
+      format: job.format,
+      status: job.status,
+      filename: job.filename,
+      mime: job.mime,
+      sizeBytes: job.sizeBytes,
+      error: job.error,
+      createdAt: job.createdAt,
+      updatedAt: job.updatedAt,
+      expiresAt: job.expiresAt,
+      downloadUrl: job.status === 'succeeded' ? `/api/v1/exports/${job.id}/download` : null,
+    };
+  }
+
+  async function runExportJob(jobId: string) {
+    const job = getExportJob(deps.db, jobId);
+    if (!job || job.status !== 'queued') return;
+    updateExportJob(deps.db, jobId, { status: 'running' });
+    try {
+      const project = getProject(deps.db, job.projectId);
+      if (!project) throw new Error('project not found');
+      const dir = path.join(deps.exportDir!, jobId);
+      await mkdir(dir, { recursive: true });
+      if (job.format === 'zip') {
+        const { buffer, baseName } = await buildProjectArchive(deps.paths.PROJECTS_DIR, job.projectId, undefined, project.metadata);
+        const filePath = path.join(dir, `${baseName}.zip`);
+        await writeFile(filePath, buffer);
+        updateExportJob(deps.db, jobId, {
+          status: 'succeeded', filePath, filename: `${baseName}.zip`,
+          mime: 'application/zip', sizeBytes: buffer.length, expiresAt: Date.now() + EXPORT_TTL_MS,
+        });
+      } else if (deps.renderPdf) {
+        const buffer = await deps.renderPdf({ projectId: job.projectId, fileName: job.fileName!, metadata: project.metadata });
+        const filePath = path.join(dir, `${job.fileName!.replace(/\.[^.]+$/, '')}.pdf`);
+        await writeFile(filePath, buffer);
+        updateExportJob(deps.db, jobId, {
+          status: 'succeeded', filePath, filename: path.basename(filePath),
+          mime: 'application/pdf', sizeBytes: buffer.length, expiresAt: Date.now() + EXPORT_TTL_MS,
+        });
+      } else {
+        throw new Error('PDF renderer unavailable');
+      }
+    } catch (error: any) {
+      updateExportJob(deps.db, jobId, { status: 'failed', error: error?.message ?? 'export failed' });
+    }
+  }
+
+  app.post('/api/v1/projects/:id/exports', requireDevice, async (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    if (!deps.exportDir) return err(deps, res, 503, 'EXPORTS_UNAVAILABLE', 'exports are not wired');
+    const format = req.body?.format;
+    if (!['pdf', 'zip'].includes(format)) return err(deps, res, 400, 'BAD_REQUEST', 'format must be pdf or zip');
+    let fileName: string | null = null;
+    if (format === 'pdf') {
+      if (!deps.renderPdf) return err(deps, res, 501, 'RENDERER_UNAVAILABLE', 'PDF export requires a desktop renderer');
+      fileName = typeof req.body?.fileName === 'string' && req.body.fileName ? req.body.fileName : 'index.html';
+      try {
+        await resolveProjectFilePath(deps.paths.PROJECTS_DIR, project.id, fileName, project.metadata);
+      } catch {
+        return err(deps, res, 404, 'FILE_NOT_FOUND', 'entry file not found');
+      }
+    }
+    const job = createExportJob(deps.db, { id: `exp_${randomUUID()}`, projectId: project.id, format, fileName });
+    res.status(202).json(exportJobPublic(job));
+    void runExportJob(job.id);
+  });
+
+  app.get('/api/v1/exports/:id', requireDevice, (req, res) => {
+    const job = getExportJob(deps.db, String(req.params.id));
+    if (!job || !isPersonalProject(deps.db, job.projectId)) return err(deps, res, 404, 'JOB_NOT_FOUND', 'export job not found');
+    res.json(exportJobPublic(job));
+  });
+
+  app.get('/api/v1/exports/:id/download', requireDevice, async (req, res) => {
+    const job = getExportJob(deps.db, String(req.params.id));
+    if (!job || !isPersonalProject(deps.db, job.projectId)) return err(deps, res, 404, 'JOB_NOT_FOUND', 'export job not found');
+    if (job.status !== 'succeeded' || !job.filePath) return err(deps, res, 409, 'JOB_NOT_READY', 'export is not ready');
+    if (job.expiresAt && job.expiresAt <= Date.now()) {
+      await unlink(job.filePath).catch(() => {});
+      deleteExportJob(deps.db, job.id);
+      return err(deps, res, 410, 'JOB_EXPIRED', 'export expired');
+    }
+    const info = await stat(job.filePath).catch(() => null);
+    if (!info) return err(deps, res, 410, 'JOB_EXPIRED', 'export file is gone');
+    res.setHeader('Content-Type', job.mime ?? 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${job.filename ?? 'export'}"`);
+    res.setHeader('Content-Length', String(info.size));
+    createReadStream(job.filePath).pipe(res);
   });
 
   app.get('/api/v1/projects/:id/runs', requireDevice, (req, res) => {

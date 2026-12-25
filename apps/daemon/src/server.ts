@@ -18370,6 +18370,7 @@ export async function startServer({
     paths: { PROJECTS_DIR },
     http: httpDeps,
     previewScopes: projectPreviewScopes,
+    exportDir: path.join(RUNTIME_DATA_DIR_CANONICAL, 'exports'),
     catalogs: {
       detectAgents: () => detectAgents().catch(() => []),
       listAllSkills,
