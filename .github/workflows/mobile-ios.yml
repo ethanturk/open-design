@@ -1,0 +1,68 @@
+name: Mobile iOS (unsigned verification build)
+
+# Builds the apps/mobile Flutter skeleton on a macOS runner as an
+# explicitly UNSIGNED pre-build verification step. This is NOT a TestFlight
+# deploy and never auto-deploys: no signing, no upload, no secrets.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/mobile-api-v1, main]
+    paths:
+      - 'apps/mobile/**'
+
+permissions: read-only
+
+jobs:
+  mobile-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: actions/setup-flutter@v3
+        with:
+          flutter-version: '3.50.4'
+          channel: 'stable'
+
+      - name: Install dependencies
+        run: cd apps/mobile && flutter pub get
+
+      - name: Analyze
+        run: cd apps/mobile && flutter analyze
+
+      - name: Test
+        run: cd apps/mobile && flutter test
+
+      # UNSIGNED build only. --no-codesign produces the unsigned .app binary
+      # as a legitimate pre-build verification + inspection artifact.
+      # This is NOT a signed App Store / TestFlight build.
+      - name: Build iOS (unsigned)
+        run: cd apps/mobile && flutter build ios --release --no-codesign
+
+      # Upload the unsigned .app bundle for human inspection only.
+      - name: Upload unsigned iOS bundle (artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-ios-unsigned-app
+          path: apps/mobile/build/ios/iphoneos/*.app
+          if-no-files-found: warn
+          retention-days: 7
+
+      # Intentionally disabled: signing is not configured yet.
+      # To enable, remove the `if: ${{ false }}` guard (or set a real
+      # enable condition), provide signing secrets/certificates, and wire
+      # APPLE_API_KEY_* / fastlane credentials into this step. Do NOT
+      # hardcode or fabricate any signing secrets.
+      - name: Upload to TestFlight
+        if: ${{ false }}
+        run: |
+          echo "::error::Signing is not configured yet — this step is intentionally disabled."
+          echo "::error::Refusing to upload. No signing secrets exist in this repo; do not bypass this guard without configuring signing."
+          exit 1
+          # Planned (not active) path once signing is configured, e.g.:
+          #   cd apps/mobile
+          #   # build signed ipa, then upload with xcrun notarytool or fastlane pilot:
+          #   #   fastlane pilot upload --ipa build/ios/ipa/*.ipa
+          #   # or: xcrun notarytool submit build/ios/ipa/*.ipa --key ... --key-id ... --issuer ... --wait

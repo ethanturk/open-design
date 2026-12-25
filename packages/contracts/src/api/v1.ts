@@ -34,6 +34,10 @@ export interface V1BootstrapResponse {
     uploads: boolean;
     previews: boolean;
     exports: boolean;
+    projects: boolean;
+    runs: boolean;
+    files: boolean;
+    preview: boolean;
   };
   uploadConstraints: {
     maxFilesPerRequest: number;
@@ -176,7 +180,9 @@ export interface V1AgentSummary {
 export interface V1PreviewGrant {
   url: string;
   scope: string;
-  expiresAt: string;
+  file?: string;
+  revision?: number;
+  expiresAt: number | null;
   opaqueOrigin: boolean;
 }
 

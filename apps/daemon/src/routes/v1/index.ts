@@ -66,11 +66,16 @@ import type { V1Grant } from '@open-design/contracts';
 import {
   bearerToken,
   createRequireDeviceToken,
+  isLoopbackPeer,
   mobileOidcConfigFromEnv,
   requireHostApproval,
   verifyOidcOwner,
   type MobileOidcConfig,
 } from '../../http/mobile-auth.js';
+import {
+  apiTokenAuthorizationMatches,
+  apiTokenFromEnv,
+} from '../../api-token-auth.js';
 import {
   approveMobileDevice,
   createMobileDeviceEnrollment,
@@ -214,12 +219,12 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
   // Key management: host approval (loopback/API token) or a same-origin
   // browser request from the daemon-served UI.
   const requireHostOrLocal: express.RequestHandler = (req, res, next) => {
-    let allowed = false;
-    try {
-      requireHostApproval(req, res, () => { allowed = true; });
-    } catch { /* fall through */ }
-    if (allowed) return next();
-    if (res.headersSent) return;
+    if (isLoopbackPeer(req as { socket?: { remoteAddress?: string } })) return next();
+    const token = apiTokenFromEnv();
+    const header = req.headers.authorization;
+    if (token && typeof header === 'string' && apiTokenAuthorizationMatches(header, token)) {
+      return next();
+    }
     if (deps.http.isLocalSameOrigin?.(req, deps.http.resolvedPortRef?.current)) return next();
     res.status(403).json({
       error: { code: 'HOST_APPROVAL_REQUIRED', message: 'API key management requires the local host or the web UI' },
@@ -376,7 +381,16 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
       serverTime: Date.now(),
       ownerConfigured: Boolean(oidc),
       grants: GRANTS,
-      features: { generation: Boolean(deps.createRun), uploads: true, previews: Boolean(deps.previewScopes), exports: Boolean(deps.exportDir) },
+      features: {
+        generation: Boolean(deps.createRun),
+        uploads: true,
+        previews: Boolean(deps.previewScopes),
+        exports: Boolean(deps.exportDir),
+        projects: true,
+        runs: Boolean(deps.createRun),
+        files: true,
+        preview: Boolean(deps.previewScopes),
+      },
       uploadConstraints: { maxFilesPerRequest: 8, maxFileBytes: 25 * 1024 * 1024 },
     });
   });
@@ -520,6 +534,7 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       url: `/api/projects/${encodeURIComponent(project.id)}/preview/${scope}/${encodeURIComponent(resolved.name)}`,
+      scope,
       file: resolved.name,
       revision: Number(resolved.mtime),
       expiresAt: deps.previewScopes.expiresAt(project.id, scope) ?? null,
@@ -1403,7 +1418,27 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
       ...(Array.isArray(body.attachmentIds) ? { attachments: body.attachmentIds } : {}),
       ...(typeof body.locale === 'string' ? { locale: body.locale } : {}),
     };
-    await deps.createRun(req, res);
+    const validatedClientRequestId = body.clientRequestId;
+    // Wrap the response writer so the accepted-run 202 echoes the client's
+    // correlation key and advertises the events/resume pointer, whether the
+    // handler writes { runId, reused } or the full shared-handler shape.
+    const originalJson = res.json.bind(res);
+    (res as any).json = (payload: any) => {
+      if (payload && typeof payload === 'object' && !Array.isArray(payload) && (payload.runId || payload.reused !== undefined)) {
+        if (!payload.clientRequestId && validatedClientRequestId) {
+          payload.clientRequestId = validatedClientRequestId;
+        }
+        if (payload.runId && !payload.eventsUrl && !payload.events_url && !payload.resumeUrl && !payload.resume_url) {
+          payload.eventsUrl = `/api/v1/runs/${payload.runId}/events`;
+        }
+      }
+      return originalJson(payload);
+    };
+    try {
+      await deps.createRun(req, res);
+    } finally {
+      (res as any).json = originalJson;
+    }
   });
 
   function loadAuthorizedRun(req: Request, res: Response) {
