@@ -11,7 +11,10 @@ import {
   listConversations,
   listMessages,
   listProjects,
+  updateProject,
 } from '../../db.js';
+import { projectChatArtifactRefs } from '../../chat-artifacts/refs.js';
+import type { ProjectPreviewScopeDeps } from '../../server-context.js';
 import { ensureProject, listFiles, mimeFor, resolveProjectFilePath, writeProjectFile } from '../../projects.js';
 import type { V1Grant } from '@open-design/contracts';
 import {
@@ -41,6 +44,15 @@ export interface MobileV1Deps {
   oidc?: MobileOidcConfig | null;
   instanceId?: string;
   verifyOwner?: (token: string) => Promise<{ sub: string } | null>;
+  previewScopes?: ProjectPreviewScopeDeps;
+  catalogs?: {
+    detectAgents?: () => Promise<any[]>;
+    listAllSkills?: () => Promise<any[]>;
+    listAllDesignTemplates?: () => Promise<any[]>;
+    listAllDesignSystems?: () => Promise<any[]>;
+    listPromptTemplates?: () => Promise<any[]>;
+    listInstalledPlugins?: () => any[];
+  };
 }
 
 const GRANTS: V1Grant[] = [
@@ -159,12 +171,17 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
         '/api/v1/devices/{id}': { get: { security: [{ oidcToken: [] }], responses: { '200': { description: 'Enrollment status; issues the device token once after approval' } } }, delete: { security: [{ hostApproval: [] }], responses: { '200': { description: 'Revoke device' } } } },
         '/api/v1/devices/{id}/approve': { post: { security: [{ hostApproval: [] }], responses: { '200': { description: 'Approve pending device' } } } },
         '/api/v1/projects': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Paged personal projects' } } }, post: { security: [{ deviceToken: [] }], responses: { '201': { description: 'Create project' } } } },
-        '/api/v1/projects/{id}': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Project detail' } } } },
-        '/api/v1/projects/{id}/conversations': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Conversations' } } } },
+        '/api/v1/projects/{id}': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Project detail' } } }, patch: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Rename or set pendingPrompt only' } } } },
+        '/api/v1/projects/{id}/conversations': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Conversations' } } }, post: { security: [{ deviceToken: [] }], responses: { '201': { description: 'Create an empty conversation' } } } },
         '/api/v1/projects/{id}/conversations/{cid}/messages': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Conversation transcript' } } } },
         '/api/v1/projects/{id}/files': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Project files' } } }, post: { security: [{ deviceToken: [] }], responses: { '201': { description: 'Upload files' } } } },
         '/api/v1/projects/{id}/files/{path}/content': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'File bytes with Range support' } } } },
         '/api/v1/projects/{id}/runs': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Project runs' } } } },
+        '/api/v1/agents': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Detected agents (host paths omitted)' } } } },
+        '/api/v1/catalog/{kind}': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Catalog list: skills, design-templates, design-systems, prompt-templates, plugins' } } } },
+        '/api/v1/projects/{id}/conversations/{cid}/messages/{mid}/artifacts': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Message artifact refs' } } } },
+        '/api/v1/projects/{id}/preview': { post: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Mint an isolated preview scope' } } } },
+        '/api/v1/projects/{id}/preview/{scope}/renew': { post: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Renew a preview scope' } } } },
         '/api/v1/runs': { post: { security: [{ deviceToken: [] }], responses: { '202': { description: 'Start a run' } } } },
         '/api/v1/runs/{id}': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'Run status' } } } },
         '/api/v1/runs/{id}/events': { get: { security: [{ deviceToken: [] }], responses: { '200': { description: 'SSE run events' } } } },
@@ -227,13 +244,167 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
       serverTime: Date.now(),
       ownerConfigured: Boolean(oidc),
       grants: GRANTS,
-      features: { generation: Boolean(deps.createRun), uploads: true, previews: false, exports: false },
+      features: { generation: Boolean(deps.createRun), uploads: true, previews: Boolean(deps.previewScopes), exports: false },
       uploadConstraints: { maxFilesPerRequest: 8, maxFileBytes: 25 * 1024 * 1024 },
     });
   });
 
   app.get('/api/v1/workspaces', requireDevice, (_req, res) => {
     res.json({ items: [{ id: 'personal', kind: 'personal' }] });
+  });
+
+  app.get('/api/v1/agents', requireDevice, async (_req, res) => {
+    if (!deps.catalogs?.detectAgents) return err(deps, res, 503, 'CATALOG_UNAVAILABLE', 'agent catalog is not wired');
+    const agents = await deps.catalogs.detectAgents().catch(() => []);
+    const items = agents.map((agent: any) => {
+      const { path: _path, diagnostics: _diagnostics, ...safe } = agent;
+      return safe;
+    });
+    res.json({ items, nextCursor: null, hasMore: false });
+  });
+
+  app.get('/api/v1/catalog/:kind', requireDevice, async (req, res) => {
+    const kind = String(req.params.kind);
+    const catalogs = deps.catalogs;
+    const stripBodyAndDir = (entry: any) => {
+      const { body, dir, ...safe } = entry;
+      return { ...safe, hasBody: Boolean(body) };
+    };
+    let items: any[] | null = null;
+    if (kind === 'skills' && catalogs?.listAllSkills) items = (await catalogs.listAllSkills()).map(stripBodyAndDir);
+    else if (kind === 'design-templates' && catalogs?.listAllDesignTemplates) items = (await catalogs.listAllDesignTemplates()).map(stripBodyAndDir);
+    else if (kind === 'design-systems' && catalogs?.listAllDesignSystems) {
+      items = (await catalogs.listAllDesignSystems()).map((entry: any) => {
+        const { body, workspaceId, provenance, ...safe } = entry;
+        return safe;
+      });
+    } else if (kind === 'prompt-templates' && catalogs?.listPromptTemplates) {
+      items = (await catalogs.listPromptTemplates()).map(({ prompt, ...safe }: any) => safe);
+    } else if (kind === 'plugins' && catalogs?.listInstalledPlugins) {
+      items = catalogs.listInstalledPlugins().map((entry: any) => {
+        const { fsPath, resolvedSource, resolvedRef, ...safe } = entry;
+        return safe;
+      });
+    } else if (['skills', 'design-templates', 'design-systems', 'prompt-templates', 'plugins'].includes(kind)) {
+      return err(deps, res, 503, 'CATALOG_UNAVAILABLE', 'catalog is not wired');
+    } else {
+      return err(deps, res, 400, 'BAD_REQUEST', 'unknown catalog kind');
+    }
+    res.json({ items, nextCursor: null, hasMore: false });
+  });
+
+  app.patch('/api/v1/projects/:id', requireDevice, (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    const body = req.body ?? {};
+    const allowed = ['name', 'pendingPrompt'];
+    const rejected = Object.keys(body).filter((key) => !allowed.includes(key));
+    if (rejected.length) return err(deps, res, 400, 'BAD_REQUEST', `only ${allowed.join(' and ')} may be changed via v1`);
+    const patch: Record<string, unknown> = { updatedAt: Date.now() };
+    if ('name' in body) {
+      if (typeof body.name !== 'string' || !body.name.trim()) return err(deps, res, 400, 'BAD_REQUEST', 'name must be a non-empty string');
+      patch.name = body.name.trim();
+    }
+    if ('pendingPrompt' in body) {
+      if (body.pendingPrompt !== null && typeof body.pendingPrompt !== 'string') {
+        return err(deps, res, 400, 'BAD_REQUEST', 'pendingPrompt must be a string or null');
+      }
+      patch.pendingPrompt = body.pendingPrompt;
+    }
+    if (!('name' in patch) && !('pendingPrompt' in patch)) return err(deps, res, 400, 'BAD_REQUEST', 'nothing to update');
+    const updated = updateProject(deps.db, project.id, patch);
+    if (!updated) return err(deps, res, 500, 'INTERNAL_ERROR', 'failed to update project');
+    res.json({
+      ...summary(deps, updated),
+      createdAt: Number(updated.createdAt),
+      skillId: updated.skillId ?? null,
+      designSystemId: updated.designSystemId ?? null,
+      pendingPrompt: updated.pendingPrompt ?? null,
+      entryFile: null,
+    });
+  });
+
+  app.post('/api/v1/projects/:id/conversations', requireDevice, (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    const body = req.body ?? {};
+    if ('seedFromConversationId' in body || 'forkAfterMessageId' in body || 'seedMessages' in body) {
+      return err(deps, res, 400, 'BAD_REQUEST', 'v1 conversation creation creates an empty conversation only');
+    }
+    if (body.sessionMode && !['design', 'chat', 'plan'].includes(body.sessionMode)) {
+      return err(deps, res, 400, 'BAD_REQUEST', 'sessionMode must be design, chat or plan');
+    }
+    const now = Date.now();
+    const conversation = insertConversation(deps.db, {
+      id: `conv_${randomUUID()}`,
+      projectId: project.id,
+      title: typeof body.title === 'string' && body.title.trim() ? body.title.trim() : null,
+      sessionMode: body.sessionMode ?? 'design',
+      createdAt: now,
+      updatedAt: now,
+    });
+    if (!conversation) return err(deps, res, 500, 'INTERNAL_ERROR', 'failed to create conversation');
+    res.status(201).json({
+      id: conversation.id,
+      projectId: conversation.projectId,
+      title: conversation.title ?? null,
+      sessionMode: conversation.sessionMode ?? 'design',
+      messageCount: 0,
+      createdAt: Number(conversation.createdAt),
+      updatedAt: Number(conversation.updatedAt),
+    });
+  });
+
+  app.get('/api/v1/projects/:id/conversations/:cid/messages/:mid/artifacts', requireDevice, (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    const conversation = getConversation(deps.db, String(req.params.cid));
+    if (!conversation || conversation.projectId !== project.id) {
+      return err(deps, res, 404, 'CONVERSATION_NOT_FOUND', 'conversation not found for project');
+    }
+    const message = deps.db.prepare(`SELECT id FROM messages WHERE id = ? AND conversation_id = ?`)
+      .get(String(req.params.mid), conversation.id);
+    if (!message) return err(deps, res, 404, 'MESSAGE_NOT_FOUND', 'message not found');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ items: projectChatArtifactRefs(deps.db, project.id, String(req.params.mid)) });
+  });
+
+  app.post('/api/v1/projects/:id/preview', requireDevice, async (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    if (!deps.previewScopes) return err(deps, res, 503, 'PREVIEWS_UNAVAILABLE', 'previews are not wired');
+    const file = typeof req.body?.file === 'string' ? req.body.file : '';
+    if (!file) return err(deps, res, 400, 'BAD_REQUEST', 'file is required');
+    let resolved: Awaited<ReturnType<typeof resolveProjectFilePath>>;
+    try {
+      resolved = await resolveProjectFilePath(deps.paths.PROJECTS_DIR, project.id, file, project.metadata);
+    } catch {
+      return err(deps, res, 404, 'FILE_NOT_FOUND', 'file not found');
+    }
+    if (req.body?.revision != null && Number(req.body.revision) !== Number(resolved.mtime)) {
+      return err(deps, res, 409, 'REVISION_CONFLICT', 'file changed since the requested revision');
+    }
+    const scope = deps.previewScopes.mint(project.id, null);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      url: `/api/projects/${encodeURIComponent(project.id)}/preview/${scope}/${encodeURIComponent(resolved.name)}`,
+      file: resolved.name,
+      revision: Number(resolved.mtime),
+      expiresAt: deps.previewScopes.expiresAt(project.id, scope) ?? null,
+      opaqueOrigin: true,
+    });
+  });
+
+  app.post('/api/v1/projects/:id/preview/:scope/renew', requireDevice, (req, res) => {
+    const project = requirePersonalProject(deps, res, String(req.params.id));
+    if (!project) return;
+    if (!deps.previewScopes) return err(deps, res, 503, 'PREVIEWS_UNAVAILABLE', 'previews are not wired');
+    const scope = String(req.params.scope);
+    if (!deps.previewScopes.validate(project.id, scope)) {
+      return err(deps, res, 410, 'PREVIEW_EXPIRED', 'preview scope is expired or unknown');
+    }
+    const expiresAt = deps.previewScopes.renew(project.id, scope);
+    res.json({ expiresAt: expiresAt ?? null });
   });
 
   app.get('/api/v1/projects', requireDevice, (req, res) => {

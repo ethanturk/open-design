@@ -922,6 +922,7 @@ import { TranscriptExportLockedError } from './transcript-export.js';
 import { registerChatRoutes } from './routes/chat.js';
 import { registerRunRoutes } from './routes/runs.js';
 import { registerMobileV1Routes } from './routes/v1/index.js';
+import { listPromptTemplates } from './media/prompt-templates.js';
 import { composeRunTerminalHooks, createRunNoticeLog } from './runtimes/run-notices.js';
 import { registerStrategyRolloutRoutes } from './routes/strategy-rollout.js';
 import { registerTerminalRoutes } from './routes/terminal.js';
@@ -18368,6 +18369,15 @@ export async function startServer({
     design,
     paths: { PROJECTS_DIR },
     http: httpDeps,
+    previewScopes: projectPreviewScopes,
+    catalogs: {
+      detectAgents: () => detectAgents().catch(() => []),
+      listAllSkills,
+      listAllDesignTemplates,
+      listAllDesignSystems,
+      listPromptTemplates: () => listPromptTemplates(PROMPT_TEMPLATES_DIR),
+      listInstalledPlugins: () => listInstalledPlugins(db),
+    },
     createRun: (req, res) => mobileRunCreateHandler
       ? mobileRunCreateHandler(req, res)
       : Promise.reject(new Error('run creation not ready')),

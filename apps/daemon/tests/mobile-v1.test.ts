@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type http from 'node:http';
@@ -44,6 +44,9 @@ beforeAll(async () => {
     (id, conversation_id, role, content, agent_id, run_id, run_status, created_at, position)
     VALUES (?, ?, 'user', ?, NULL, NULL, NULL, ?, 0)`)
     .run('msg-1', 'conv-1', 'Make a deck about launch', now);
+  const projectDir = path.join(dir, 'projects', 'proj-personal');
+  mkdirSync(projectDir, { recursive: true });
+  writeFileSync(path.join(projectDir, 'index.html'), '<h1>Launch</h1>');
 
   const app = express();
   app.use(express.json());
@@ -66,6 +69,24 @@ beforeAll(async () => {
     },
     oidc: oidcConfig,
     verifyOwner: async (token) => (token === 'good-oidc' ? { sub: 'owner-1' } : null),
+    previewScopes: {
+      mint: () => 'scope-1',
+      acquire: () => 'scope-1',
+      revoke: () => {},
+      expiresAt: () => Date.now() + 3_600_000,
+      documentExpiresAt: () => Date.now() + 3_600_000,
+      renew: () => Date.now() + 3_600_000,
+      validate: () => true,
+      resolve: () => null,
+    },
+    catalogs: {
+      detectAgents: async () => [{ id: 'claude', name: 'Claude', available: true, path: '/usr/bin/claude', diagnostics: { probe: 'x' } }],
+      listAllSkills: async () => [{ id: 'skill-1', title: 'Skill One', body: 'SECRET BODY', dir: '/host/skills' }],
+      listAllDesignTemplates: async () => [],
+      listAllDesignSystems: async () => [{ id: 'ds-1', title: 'Brand', body: 'SECRET', workspaceId: 'ws', provenance: { localCodeFiles: ['/x'] } }],
+      listPromptTemplates: async () => [{ id: 'pt-1', title: 'Template', prompt: 'SECRET PROMPT' }],
+      listInstalledPlugins: () => [{ id: 'pl-1', title: 'Plugin', fsPath: '/host/plug', resolvedSource: '/host/src' }],
+    },
     createRun: async (req, res) => {
       capturedRunBody = req.body;
       res.status(202).json({ runId: 'run-1', reused: false });
@@ -198,6 +219,84 @@ describe('mobile v1 data routes', () => {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(resp.status).toBe(401);
+  });
+});
+
+describe('mobile v1 Phase 2: catalogs, edits, previews', () => {
+  it('serves catalogs without host-only fields', async () => {
+    const { token } = await enrollAndApprove('Catalog Phone');
+    const headers = { Authorization: `Bearer ${token}` };
+    const agents = await (await fetch(`${baseUrl}/api/v1/agents`, { headers })).json() as any;
+    expect(agents.items[0]).not.toHaveProperty('path');
+    expect(agents.items[0]).not.toHaveProperty('diagnostics');
+    const skills = await (await fetch(`${baseUrl}/api/v1/catalog/skills`, { headers })).json() as any;
+    expect(skills.items[0]).not.toHaveProperty('body');
+    expect(skills.items[0]).not.toHaveProperty('dir');
+    expect(skills.items[0].hasBody).toBe(true);
+    const systems = await (await fetch(`${baseUrl}/api/v1/catalog/design-systems`, { headers })).json() as any;
+    expect(systems.items[0]).not.toHaveProperty('provenance');
+    const templates = await (await fetch(`${baseUrl}/api/v1/catalog/prompt-templates`, { headers })).json() as any;
+    expect(templates.items[0]).not.toHaveProperty('prompt');
+    const bad = await fetch(`${baseUrl}/api/v1/catalog/nope`, { headers });
+    expect(bad.status).toBe(400);
+  });
+
+  it('renames a project but rejects metadata writes', async () => {
+    const { token } = await enrollAndApprove('Edit Phone');
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const renamed = await fetch(`${baseUrl}/api/v1/projects/proj-personal`, {
+      method: 'PATCH', headers, body: JSON.stringify({ name: 'Renamed Deck' }),
+    });
+    expect(renamed.status).toBe(200);
+    expect((await renamed.json() as any).name).toBe('Renamed Deck');
+    const bad = await fetch(`${baseUrl}/api/v1/projects/proj-personal`, {
+      method: 'PATCH', headers, body: JSON.stringify({ metadata: { kind: 'x' } }),
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  it('creates empty conversations only', async () => {
+    const { token } = await enrollAndApprove('Conv Phone');
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const created = await fetch(`${baseUrl}/api/v1/projects/proj-personal/conversations`, {
+      method: 'POST', headers, body: JSON.stringify({ sessionMode: 'chat' }),
+    });
+    expect(created.status).toBe(201);
+    expect((await created.json() as any).sessionMode).toBe('chat');
+    const fork = await fetch(`${baseUrl}/api/v1/projects/proj-personal/conversations`, {
+      method: 'POST', headers, body: JSON.stringify({ seedFromConversationId: 'conv-1' }),
+    });
+    expect(fork.status).toBe(400);
+  });
+
+  it('mints a preview scope for an existing file and rejects stale revisions', async () => {
+    const { token } = await enrollAndApprove('Preview Phone');
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const minted = await fetch(`${baseUrl}/api/v1/projects/proj-personal/preview`, {
+      method: 'POST', headers, body: JSON.stringify({ file: 'index.html' }),
+    });
+    expect(minted.status).toBe(200);
+    const body = await minted.json() as any;
+    expect(body.url).toContain('/api/projects/proj-personal/preview/scope-1/');
+    expect(body.opaqueOrigin).toBe(true);
+    const stale = await fetch(`${baseUrl}/api/v1/projects/proj-personal/preview`, {
+      method: 'POST', headers, body: JSON.stringify({ file: 'index.html', revision: 1 }),
+    });
+    expect(stale.status).toBe(409);
+    const missing = await fetch(`${baseUrl}/api/v1/projects/proj-personal/preview`, {
+      method: 'POST', headers, body: JSON.stringify({ file: 'nope.html' }),
+    });
+    expect(missing.status).toBe(404);
+  });
+
+  it('returns empty artifact refs for a known message', async () => {
+    const { token } = await enrollAndApprove('Artifact Phone');
+    const resp = await fetch(
+      `${baseUrl}/api/v1/projects/proj-personal/conversations/conv-1/messages/msg-1/artifacts`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    expect(resp.status).toBe(200);
+    expect((await resp.json() as any).items).toEqual([]);
   });
 });
 
