@@ -6,6 +6,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import multer from 'multer';
 import {
   deletePreviewComment,
+  ensureWorkspaceProject,
   getConversation,
   getProject,
   getRoutine,
@@ -128,7 +129,7 @@ function err(deps: MobileV1Deps, res: Response, status: number, code: string, me
 
 function isPersonalProject(db: any, projectId: string): boolean {
   const row = db.prepare(`SELECT visibility FROM workspace_projects WHERE project_id = ?`).get(projectId);
-  return !row || row.visibility === 'personal';
+  return row?.visibility === 'personal';
 }
 
 function requirePersonalProject(deps: MobileV1Deps, res: Response, projectId: string) {
@@ -533,6 +534,7 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
       updatedAt: now,
     });
     if (!project) return err(deps, res, 500, 'INTERNAL_ERROR', 'failed to create project');
+    ensureWorkspaceProject(deps.db, { projectId: id, workspaceId: 'personal', visibility: 'personal' });
     await ensureProject(deps.paths.PROJECTS_DIR, id, { kind });
     const conversation = insertConversation(deps.db, {
       id: `conv_${randomUUID()}`,
@@ -670,9 +672,22 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
     res.setHeader('ETag', `"${resolved.mtime}-${resolved.size}"`);
     const range = typeof req.headers.range === 'string' ? req.headers.range : null;
     const match = range?.match(/^bytes=(\d*)-(\d*)$/);
-    if (match) {
-      const start = match[1] ? Number(match[1]) : 0;
-      const end = match[2] ? Number(match[2]) : info.size - 1;
+    if (match && (match[1] || match[2])) {
+      let start: number;
+      let end: number;
+      if (!match[1] && match[2]) {
+        // Suffix range: last N bytes.
+        const suffix = Number(match[2]);
+        if (suffix <= 0) {
+          res.setHeader('Content-Range', `bytes */${info.size}`);
+          return res.status(416).end();
+        }
+        start = Math.max(info.size - suffix, 0);
+        end = info.size - 1;
+      } else {
+        start = Number(match[1]);
+        end = match[2] ? Math.min(Number(match[2]), info.size - 1) : info.size - 1;
+      }
       if (start >= info.size || end < start) {
         res.setHeader('Content-Range', `bytes */${info.size}`);
         return res.status(416).end();
@@ -962,8 +977,10 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
       commentAttachments,
     };
     await deps.createRun(req, res);
-    for (const comment of comments) {
-      updatePreviewCommentStatus(deps.db, project.id, conversation.id, comment.id, 'attached');
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      for (const comment of comments) {
+        updatePreviewCommentStatus(deps.db, project.id, conversation.id, comment.id, 'attached');
+      }
     }
   });
 
@@ -1060,7 +1077,7 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
     const info = await stat(job.filePath).catch(() => null);
     if (!info) return err(deps, res, 410, 'JOB_EXPIRED', 'export file is gone');
     res.setHeader('Content-Type', job.mime ?? 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${job.filename ?? 'export'}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${String(job.filename ?? 'export').replace(/["\\\r\n]/g, '_')}"`);
     res.setHeader('Content-Length', String(info.size));
     createReadStream(job.filePath).pipe(res);
   });
@@ -1187,17 +1204,21 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
   // ---------- Phase 4: routines, memory, live artifacts, preferences ----------
 
   function routineProjection(routine: any) {
-    const { context, ...safe } = routine;
+    const { contextJson, ...safe } = routine;
     return safe;
   }
 
+  function routineVisible(deps: MobileV1Deps, routine: any): boolean {
+    return !routine.projectId || isPersonalProject(deps.db, routine.projectId);
+  }
+
   app.get('/api/v1/routines', requireDevice, (_req, res) => {
-    res.json({ items: listRoutines(deps.db).map(routineProjection), nextCursor: null, hasMore: false });
+    res.json({ items: listRoutines(deps.db).filter((r: any) => routineVisible(deps, r)).map(routineProjection), nextCursor: null, hasMore: false });
   });
 
   app.patch('/api/v1/routines/:id', requireDevice, (req, res) => {
     const routine = getRoutine(deps.db, String(req.params.id));
-    if (!routine) return err(deps, res, 404, 'ROUTINE_NOT_FOUND', 'routine not found');
+    if (!routine || !routineVisible(deps, routine)) return err(deps, res, 404, 'ROUTINE_NOT_FOUND', 'routine not found');
     if (typeof req.body?.enabled !== 'boolean') {
       return err(deps, res, 400, 'BAD_REQUEST', 'enabled (boolean) is the only mutable field');
     }
@@ -1208,7 +1229,7 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
 
   app.post('/api/v1/routines/:id/run', requireDevice, async (req, res) => {
     const routine = getRoutine(deps.db, String(req.params.id));
-    if (!routine) return err(deps, res, 404, 'ROUTINE_NOT_FOUND', 'routine not found');
+    if (!routine || !routineVisible(deps, routine)) return err(deps, res, 404, 'ROUTINE_NOT_FOUND', 'routine not found');
     if (!deps.routineService) return err(deps, res, 503, 'ROUTINE_RUN_UNAVAILABLE', 'routine runs are not wired');
     try {
       const started = await deps.routineService.runNow(routine.id);
@@ -1220,14 +1241,22 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
 
   app.get('/api/v1/memory/tree', requireDevice, async (_req, res) => {
     if (!deps.dataDir) return err(deps, res, 503, 'MEMORY_UNAVAILABLE', 'memory is not wired');
-    res.json(await buildMemoryTree(deps.dataDir));
+    try {
+      res.json(await buildMemoryTree(deps.dataDir));
+    } catch {
+      err(deps, res, 500, 'INTERNAL_ERROR', 'memory tree unavailable');
+    }
   });
 
   app.get('/api/v1/projects/:id/live-artifacts', requireDevice, async (req, res) => {
     const project = requirePersonalProject(deps, res, String(req.params.id));
     if (!project) return;
-    const artifacts = await listLiveArtifacts({ projectsRoot: deps.paths.PROJECTS_DIR, projectId: project.id });
-    res.json({ items: artifacts, nextCursor: null, hasMore: false });
+    try {
+      const artifacts = await listLiveArtifacts({ projectsRoot: deps.paths.PROJECTS_DIR, projectId: project.id });
+      res.json({ items: artifacts, nextCursor: null, hasMore: false });
+    } catch {
+      err(deps, res, 500, 'INTERNAL_ERROR', 'live artifacts unavailable');
+    }
   });
 
   app.post('/api/v1/projects/:id/live-artifacts/:artifactId/refresh', requireDevice, async (req, res) => {
@@ -1252,10 +1281,14 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
 
   app.get('/api/v1/preferences', requireDevice, async (_req, res) => {
     if (!deps.dataDir) return err(deps, res, 503, 'PREFERENCES_UNAVAILABLE', 'preferences are not wired');
-    const config = await readAppConfig(deps.dataDir);
-    const out: Record<string, unknown> = {};
-    for (const key of PREFERENCE_KEYS) out[key] = (config as any)[key] ?? null;
-    res.json(out);
+    try {
+      const config = await readAppConfig(deps.dataDir);
+      const out: Record<string, unknown> = {};
+      for (const key of PREFERENCE_KEYS) out[key] = (config as any)[key] ?? null;
+      res.json(out);
+    } catch {
+      err(deps, res, 500, 'INTERNAL_ERROR', 'preferences unavailable');
+    }
   });
 
   app.patch('/api/v1/preferences', requireDevice, async (req, res) => {
@@ -1266,18 +1299,36 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
       if (key in body) patch[key] = body[key];
     }
     if (!Object.keys(patch).length) return err(deps, res, 400, 'BAD_REQUEST', 'no allowlisted preference keys supplied');
-    await writeAppConfig(deps.dataDir, patch);
-    const config = await readAppConfig(deps.dataDir);
-    const out: Record<string, unknown> = {};
-    for (const key of PREFERENCE_KEYS) out[key] = (config as any)[key] ?? null;
-    res.json(out);
+    try {
+      await writeAppConfig(deps.dataDir, patch);
+      const config = await readAppConfig(deps.dataDir);
+      const out: Record<string, unknown> = {};
+      for (const key of PREFERENCE_KEYS) out[key] = (config as any)[key] ?? null;
+      res.json(out);
+    } catch {
+      err(deps, res, 500, 'INTERNAL_ERROR', 'preferences update failed');
+    }
   });
+
+  // Host-only run diagnostics (childPid, processGroupId, eventsLogPath, ...) stay
+  // out of the mobile contract; project only the stable status fields.
+  function projectRunStatus(raw: any) {
+    const out: Record<string, unknown> = {};
+    for (const key of [
+      'id', 'projectId', 'conversationId', 'assistantMessageId', 'clientRequestId',
+      'agentId', 'designSystemId', 'status', 'createdAt', 'updatedAt', 'startedAt',
+      'terminalAt', 'cancelRequested', 'error', 'errorCode',
+    ]) {
+      if (raw[key] !== undefined) out[key] = raw[key];
+    }
+    return out;
+  }
 
   app.get('/api/v1/projects/:id/runs', requireDevice, (req, res) => {
     const project = requirePersonalProject(deps, res, String(req.params.id));
     if (!project) return;
     const runs = deps.design.runs.list({ projectId: project.id });
-    res.json({ items: runs.map((run: any) => deps.design.runs.statusBody(run)), nextCursor: null, hasMore: false });
+    res.json({ items: runs.map((run: any) => projectRunStatus(deps.design.runs.statusBody(run))), nextCursor: null, hasMore: false });
   });
 
   app.post('/api/v1/runs', requireDevice, async (req, res) => {
@@ -1322,7 +1373,7 @@ export function registerMobileV1Routes(app: Express, deps: MobileV1Deps): void {
 
   app.get('/api/v1/runs/:id', requireDevice, (req, res) => {
     const run = loadAuthorizedRun(req, res);
-    if (run) res.json(deps.design.runs.statusBody(run));
+    if (run) res.json(projectRunStatus(deps.design.runs.statusBody(run)));
   });
 
   app.get('/api/v1/runs/:id/events', requireDevice, (req, res) => {

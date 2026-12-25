@@ -160,3 +160,139 @@ export interface V1CreateProjectRequest {
 export interface V1CreateProjectResponse extends V1ProjectDetail {
   conversationId: string;
 }
+
+// ---------- Phase 2: catalogs, previews ----------
+
+export type V1CatalogKind =
+  | 'skills' | 'design-templates' | 'design-systems' | 'prompt-templates' | 'plugins';
+
+export interface V1AgentSummary {
+  id: string;
+  label: string;
+  available: boolean;
+  version?: string | null;
+}
+
+export interface V1PreviewGrant {
+  url: string;
+  scope: string;
+  expiresAt: string;
+  opaqueOrigin: boolean;
+}
+
+// ---------- Phase 3: search, files, comments, exports ----------
+
+export interface V1FileDescriptor {
+  path: string;
+  name: string;
+  size: number;
+  mime: string;
+  mtime: number;
+  revision: number;
+  kind: string;
+}
+
+export interface V1SearchHit {
+  path: string;
+  line: number;
+  snippet: string;
+}
+
+export interface V1PreviewComment {
+  id: string;
+  conversationId: string;
+  filePath: string;
+  note: string;
+  status: 'open' | 'attached' | 'resolved' | string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type V1ExportFormat = 'zip' | 'pdf';
+
+export interface V1ExportJob {
+  id: string;
+  projectId: string;
+  format: V1ExportFormat;
+  status: 'queued' | 'running' | 'succeeded' | 'failed';
+  filename?: string;
+  mime?: string;
+  size?: number;
+  error?: string | null;
+  createdAt: number;
+  updatedAt: number;
+  expiresAt: number;
+}
+
+// ---------- Phase 4: media, brands, library, routines, memory, preferences ----------
+
+export interface V1MediaTask {
+  id: string;
+  projectId: string;
+  surface: string;
+  model: string;
+  status: string;
+  startedAt: number | null;
+  endedAt: number | null;
+  error: string | null;
+}
+
+export interface V1BrandSummary {
+  id: string;
+  status: string | null;
+  designSystemId: string | null;
+  sourceUrl: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  name: string | null;
+  tagline: string | null;
+  colors: unknown;
+  typography: unknown;
+}
+
+export interface V1DesignSystemGenerationJob {
+  id: string;
+  kind: 'generation' | 'revision' | 'token-contract-rebuild';
+  status: string;
+  progress: number;
+  designSystemId?: string;
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface V1LibraryAsset {
+  id: string;
+  kind: string;
+  mime: string;
+  width: number | null;
+  height: number | null;
+  size: number | null;
+  caption: string | null;
+  tags: string[];
+  createdAt: string;
+}
+
+export interface V1Routine {
+  id: string;
+  name: string;
+  prompt: string;
+  scheduleKind: string;
+  scheduleValue: string;
+  projectId: string | null;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface V1Preferences {
+  onboardingCompleted: boolean | null;
+  agentId: string | null;
+  agentModels: Record<string, unknown> | null;
+  skillId: string | null;
+  designSystemId: string | null;
+  disabledSkills: string[] | null;
+  disabledDesignSystems: string[] | null;
+  telemetry: unknown;
+  customInstructions: string | null;
+}

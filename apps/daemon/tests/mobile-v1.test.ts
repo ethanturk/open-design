@@ -38,6 +38,9 @@ beforeAll(async () => {
   });
   db.prepare(`INSERT INTO workspace_projects
     (project_id, workspace_id, visibility, resource_state, created_at, updated_at)
+    VALUES (?, ?, 'personal', 'active', ?, ?)`).run('proj-personal', 'personal', now, now);
+  db.prepare(`INSERT INTO workspace_projects
+    (project_id, workspace_id, visibility, resource_state, created_at, updated_at)
     VALUES (?, ?, 'team', 'active', ?, ?)`).run('proj-team', 'ws-1', now, now);
   insertConversation(db, { id: 'conv-1', projectId: 'proj-personal', title: null, createdAt: now, updatedAt: now });
   db.prepare(`INSERT INTO messages
@@ -536,6 +539,33 @@ describe('mobile v1 Phase 4: media, brands, library, routines, memory, preferenc
     })).json() as any;
     expect(written.agentId).toBe('claude');
     expect(written).not.toHaveProperty('agentCliEnv');
+  });
+});
+
+describe('mobile v1 review fixes', () => {
+  it('fails closed for projects without a personal workspace binding', async () => {
+    const { token } = await enrollAndApprove('Unbound Phone');
+    db.prepare(`INSERT INTO projects (id, name, skill_id, design_system_id, pending_prompt, metadata_json, custom_instructions, created_at, updated_at)
+      VALUES ('proj-unbound', 'Unbound', NULL, NULL, NULL, NULL, NULL, ?, ?)`).run(Date.now(), Date.now());
+    const resp = await fetch(`${baseUrl}/api/v1/projects/proj-unbound`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(resp.status).toBe(404);
+  });
+
+  it('clamps Range end and serves suffix ranges', async () => {
+    const { token } = await enrollAndApprove('Range Phone');
+    const headers = { Authorization: `Bearer ${token}` };
+    const clamped = await fetch(`${baseUrl}/api/v1/projects/proj-personal/files/index.html/content`, {
+      headers: { ...headers, Range: 'bytes=0-99999' },
+    });
+    expect(clamped.status).toBe(206);
+    expect(clamped.headers.get('content-range')).toBe('bytes 0-14/15');
+    const suffix = await fetch(`${baseUrl}/api/v1/projects/proj-personal/files/index.html/content`, {
+      headers: { ...headers, Range: 'bytes=-6' },
+    });
+    expect(suffix.status).toBe(206);
+    expect(await suffix.text()).toBe('h</h1>');
   });
 });
 
