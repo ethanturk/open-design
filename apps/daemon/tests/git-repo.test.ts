@@ -29,15 +29,24 @@ interface FakeGitState {
   baseSha?: string;          // default 'basesha123'
   status?: string;           // default porcelain content
   failClone?: boolean;
+  failFetch?: boolean;
+  failPush?: boolean;
   insideWorkTree?: boolean;  // default true (attachGitRepo gate)
   originUrl?: string | null; // default https://github.com/owner/repo.git; null = no remote
   userName?: string;         // git config user.name answer (empty = unset)
   userEmail?: string;        // git config user.email answer (empty = unset)
+  // Remote state for ls-remote / verify.
+  remoteBaseSha?: string;    // refs/heads/main on the remote (default: local baseSha)
+  remoteBranchSha?: string;  // refs/heads/<prBranch> before any push
+  pushedSha?: string;        // sha after a successful push (default 'pushedsha789')
+  verifyMismatch?: boolean;  // ls-remote reports a different sha after push
 }
 
 function makeFakeExec(state: FakeGitState = {}): GitExec {
+  let pushed = false;
+  let committed = false;
   const exec: GitExec = async (args, options) => {
-    (state.calls ??= []).push({ args: [...args], cwd: options.cwd, env: options.env });
+    (state.calls ??= []).push({ args: [...args], ...(options.cwd !== undefined ? { cwd: options.cwd } : {}), ...(options.env !== undefined ? { env: options.env } : {}) });
     const cmd = args[0] ?? '';
     if (cmd === 'clone') {
       if (state.failClone) throw new Error('fatal: repository not found');
@@ -45,12 +54,33 @@ function makeFakeExec(state: FakeGitState = {}): GitExec {
       mkdirSync(path.join(dir, '.git'), { recursive: true });
       return { stdout: '', stderr: '' };
     }
+    if (cmd === 'fetch') {
+      if (state.failFetch) throw new Error('fatal: unable to access remote');
+      return { stdout: '', stderr: '' };
+    }
+    if (cmd === 'ls-remote') {
+      const lines: string[] = [];
+      for (const ref of args.slice(2)) {
+        if (ref === 'refs/heads/main') {
+          lines.push(`${state.remoteBaseSha ?? state.baseSha ?? 'basesha123'}\trefs/heads/main`);
+        } else if (ref.startsWith('refs/heads/od/')) {
+          if (pushed) lines.push(`${state.verifyMismatch ? 'othersha111' : (state.pushedSha ?? 'pushedsha789')}\t${ref}`);
+          else if (state.remoteBranchSha) lines.push(`${state.remoteBranchSha}\t${ref}`);
+        }
+      }
+      return { stdout: lines.length ? lines.join('\n') + '\n' : '', stderr: '' };
+    }
     if (cmd === 'rev-parse') {
       if (args.includes('--is-inside-work-tree')) {
         return { stdout: `${state.insideWorkTree === false ? 'false' : 'true'}\n`, stderr: '' };
       }
       if (args.includes('origin/HEAD')) return { stdout: `${state.originBaseBranch ?? 'origin/main'}\n`, stderr: '' };
-      if (args.includes('HEAD')) return { stdout: `${state.baseSha ?? 'basesha123'}\n`, stderr: '' };
+      if (args[1]?.startsWith('origin/')) {
+        return { stdout: `${state.remoteBaseSha ?? state.baseSha ?? 'basesha123'}\n`, stderr: '' };
+      }
+      if (args.includes('HEAD')) {
+        return { stdout: `${committed ? (state.pushedSha ?? 'pushedsha789') : (state.baseSha ?? 'basesha123')}\n`, stderr: '' };
+      }
       return { stdout: '', stderr: '' };
     }
     if (cmd === 'remote') {
@@ -70,7 +100,16 @@ function makeFakeExec(state: FakeGitState = {}): GitExec {
     if (cmd === 'checkout') {
       return { stdout: '', stderr: '' };
     }
-    if (cmd === 'add' || cmd === 'commit' || cmd === 'push') {
+    if (cmd === 'add') {
+      return { stdout: '', stderr: '' };
+    }
+    if (cmd === 'commit') {
+      committed = true;
+      return { stdout: '', stderr: '' };
+    }
+    if (cmd === 'push') {
+      if (state.failPush) throw new Error('! [rejected] od/x -> od/x (non-fast-forward) — Updates were rejected because the tip of your current branch is behind');
+      pushed = true;
       return { stdout: '', stderr: '' };
     }
     if (cmd === 'config') {
@@ -83,11 +122,31 @@ function makeFakeExec(state: FakeGitState = {}): GitExec {
   return exec;
 }
 
-function makeFetch(seen: Array<{ method: string; path: string }>, status = 201, html_url = 'https://github.com/owner/repo/pull/42') {
+function makeFetch(
+  seen: Array<{ method: string; path: string }>,
+  status = 201,
+  html_url = 'https://github.com/owner/repo/pull/42',
+  opts: { existingPr?: boolean; headSha?: string } = {},
+) {
+  let created = false;
+  const prFor = (headSha: string) => ({
+    number: 42,
+    html_url,
+    head: { sha: headSha, ref: 'od/test' },
+    base: { ref: 'main' },
+  });
   return async (url: string, init: RequestInit) => {
     const u = new URL(url);
-    seen.push({ method: (init.method ?? 'GET').toUpperCase(), path: u.pathname });
-    if (u.pathname.endsWith('/pulls')) {
+    const method = (init.method ?? 'GET').toUpperCase();
+    seen.push({ method, path: u.pathname });
+    if (u.pathname.endsWith('/pulls') && method === 'GET') {
+      if (opts.existingPr) return new Response(JSON.stringify([prFor(opts.headSha ?? 'oldsha000')]), { status: 200 });
+      if (created) return new Response(JSON.stringify([prFor(opts.headSha ?? 'pushedsha789')]), { status: 200 });
+      return new Response('[]', { status: 200 });
+    }
+    if (u.pathname.endsWith('/pulls') && method === 'POST') {
+      if (opts.existingPr) return new Response(JSON.stringify({ message: 'A pull request already exists' }), { status: 422 });
+      created = true;
       return new Response(JSON.stringify({ html_url, number: 42 }), { status });
     }
     return new Response('{}', { status: 404 });
@@ -191,8 +250,9 @@ describe('pullGitRepo / pushGitRepo', () => {
     if (!pulled.ok) return;
 
     (execState.calls = []).length = 0;
+    const seen: Array<{ method: string; path: string }> = [];
     const plan = await planGitRepoPush(
-      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState) },
+      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState), fetchImpl: makeFetch(seen) },
       pulled.id,
     );
     expect(plan.ok).toBe(true);
@@ -200,13 +260,22 @@ describe('pullGitRepo / pushGitRepo', () => {
     expect(plan.plan.baseBranch).toBe('main');
     expect(plan.plan.prBranch).toBe(`od/${pulled.id.slice(0, 8)}`);
     expect(plan.plan.files).toEqual(['file.txt', 'new-file.txt']);
+    expect(plan.plan.changes).toEqual([
+      { path: 'file.txt', status: 'modified' },
+      { path: 'new-file.txt', status: 'added' },
+    ]);
+    expect(plan.plan.counts).toEqual({ added: 1, modified: 1, deleted: 0, renamed: 0 });
     expect(plan.plan.baseSha).toBe('basesha123');
-    // Plan-only: only rev-parse/status/branch calls, no checkout/add/commit/push.
+    expect(plan.plan.fetched).toBe(true);
+    expect(plan.plan.remoteBranchExists).toBe(false);
+    expect(plan.plan.existingPr).toBeNull();
+    // Plan-only: fetch/ls-remote/rev-parse/status, no checkout/add/commit/push.
     const mutations = (execState.calls ?? []).filter((c) => ['checkout', 'add', 'commit', 'push'].includes(c.args[0] ?? ''));
     expect(mutations).toEqual([]);
+    expect((execState.calls ?? []).some((c) => c.args[0] === 'fetch')).toBe(true);
 
     const dryRun = await pushGitRepo(
-      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState) },
+      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState), fetchImpl: makeFetch(seen) },
       { id: pulled.id, dryRun: true, message: 'dry-run check' },
     );
     expect(dryRun.ok).toBe(true);
@@ -228,7 +297,7 @@ describe('pullGitRepo / pushGitRepo', () => {
     if (!pulled.ok) return;
 
     const result = await pushGitRepo(
-      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState) },
+      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState), fetchImpl: makeFetch([]) },
       { id: pulled.id, dryRun: false, confirm: false },
     );
     expect(result.ok).toBe(false);
@@ -270,8 +339,13 @@ describe('pullGitRepo / pushGitRepo', () => {
     expect(commitCall?.env?.GIT_AUTHOR_EMAIL).toBe('owner@users.noreply.github.com');
     expect(commitCall?.env?.GIT_COMMITTER_NAME).toBe('owner');
     expect(commitCall?.env?.GIT_COMMITTER_EMAIL).toBe('owner@users.noreply.github.com');
-    // The PR was created against the default branch.
-    expect(seen).toEqual([{ method: 'POST', path: '/repos/owner/repo/pulls' }]);
+    // The PR was created against the default branch, then read back to verify.
+    expect(seen.filter((s) => s.method === 'POST')).toEqual([{ method: 'POST', path: '/repos/owner/repo/pulls' }]);
+    expect(seen.some((s) => s.method === 'GET' && s.path === '/repos/owner/repo/pulls')).toBe(true);
+    expect(result.verified).toBe(true);
+    expect(result.verification?.remoteSha).toBe('pushedsha789');
+    const checkoutCall = (execState.calls ?? []).find((c) => c.args[0] === 'checkout');
+    expect(checkoutCall?.args.join(' ')).toContain('origin/main');
     // The token must not appear anywhere in argv or paths.
     for (const call of (execState.calls ?? [])) {
       expect(call.args.join(' ')).not.toContain(FAKE_TOKEN);
@@ -407,11 +481,113 @@ describe('pullGitRepo / pushGitRepo', () => {
     // Simulate a clean tree.
     execState.status = '';
     const result = await pushGitRepo(
-      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState) },
+      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState), fetchImpl: makeFetch([]) },
       { id: pulled.id, dryRun: false, confirm: true },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.code).toBe('CLEAN_TREE');
+  });
+
+  it('warns when the remote base moved and the plan is stale', async () => {
+    const env = { OPEN_DESIGN_GITHUB_TOKEN: FAKE_TOKEN };
+    const pulled = await pullGitRepo(
+      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState) },
+      { repo: 'owner/repo' },
+    );
+    expect(pulled.ok).toBe(true);
+    if (!pulled.ok) return;
+    execState.remoteBaseSha = 'movedsha999';
+    const plan = await planGitRepoPush(
+      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState), fetchImpl: makeFetch([]) },
+      pulled.id,
+    );
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.plan.warnings.some((w) => w.includes('moved'))).toBe(true);
+  });
+
+  it('reuses an existing remote branch and open PR instead of creating a new one', async () => {
+    const env = { OPEN_DESIGN_GITHUB_TOKEN: FAKE_TOKEN };
+    const pulled = await pullGitRepo(
+      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState) },
+      { repo: 'owner/repo' },
+    );
+    expect(pulled.ok).toBe(true);
+    if (!pulled.ok) return;
+    execState.remoteBranchSha = 'oldsha000';
+    const seen: Array<{ method: string; path: string }> = [];
+    const fetchImpl = makeFetch(seen, 201, 'https://github.com/owner/repo/pull/42', { existingPr: true, headSha: 'pushedsha789' });
+    const result = await pushGitRepo(
+      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState), fetchImpl },
+      { id: pulled.id, dryRun: false, confirm: true, message: 'Update existing PR' },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.verified).toBe(true);
+    expect(result.prUrl).toBe('https://github.com/owner/repo/pull/42');
+    expect(seen.filter((s) => s.method === 'POST')).toEqual([]);
+  });
+
+  it('reports a non-fast-forward push as stage=push with a recovery hint', async () => {
+    const env = { OPEN_DESIGN_GITHUB_TOKEN: FAKE_TOKEN };
+    const pulled = await pullGitRepo(
+      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState) },
+      { repo: 'owner/repo' },
+    );
+    expect(pulled.ok).toBe(true);
+    if (!pulled.ok) return;
+    execState.failPush = true;
+    const result = await pushGitRepo(
+      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState), fetchImpl: makeFetch([]) },
+      { id: pulled.id, dryRun: false, confirm: true },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe('PUSH_FAILED');
+      expect(result.stage).toBe('push');
+      expect(result.recovery).toContain('remote branch moved');
+    }
+  });
+
+  it('does not claim success when the remote branch does not match the pushed commit', async () => {
+    const env = { OPEN_DESIGN_GITHUB_TOKEN: FAKE_TOKEN };
+    const pulled = await pullGitRepo(
+      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState) },
+      { repo: 'owner/repo' },
+    );
+    expect(pulled.ok).toBe(true);
+    if (!pulled.ok) return;
+    execState.verifyMismatch = true;
+    const result = await pushGitRepo(
+      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState), fetchImpl: makeFetch([]) },
+      { id: pulled.id, dryRun: false, confirm: true },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe('VERIFY_FAILED');
+      expect(result.stage).toBe('verify');
+      expect(result.pushedSha).toBe('pushedsha789');
+      expect(result.remoteSha).toBe('othersha111');
+    }
+  });
+
+  it('fails the preflight plan up front when the token is missing', async () => {
+    const env = { OPEN_DESIGN_GITHUB_TOKEN: FAKE_TOKEN };
+    const pulled = await pullGitRepo(
+      { dataDir: tempDir, db: db(), env, execImpl: makeFakeExec(execState) },
+      { repo: 'owner/repo' },
+    );
+    expect(pulled.ok).toBe(true);
+    if (!pulled.ok) return;
+    const plan = await planGitRepoPush(
+      { dataDir: tempDir, db: db(), env: { OPEN_DESIGN_GITHUB_TOKEN: '' }, execImpl: makeFakeExec(execState), fetchImpl: makeFetch([]) },
+      pulled.id,
+    );
+    expect(plan.ok).toBe(false);
+    if (!plan.ok) {
+      expect(plan.code).toBe('TOKEN_MISSING');
+      expect(plan.stage).toBe('preflight');
+    }
   });
 
   it('surfaces a git clone failure as REPO_NOT_FOUND vs CLONE_FAILED', async () => {

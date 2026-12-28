@@ -194,6 +194,7 @@ export function registerGitRepoRoutes(app: Express, deps: GitRepoRouteDeps): voi
     const dryRun = body.dryRun !== false;
     const confirm = body.confirm === true;
     const message = typeof body.message === 'string' ? body.message : '';
+    const expectedBaseSha = typeof body.expectedBaseSha === 'string' ? body.expectedBaseSha : undefined;
     const projectId = typeof req.params.id === 'string' ? req.params.id : '';
 
     const options: PushGitRepoOptions = {
@@ -206,26 +207,35 @@ export function registerGitRepoRoutes(app: Express, deps: GitRepoRouteDeps): voi
       message,
       dryRun,
       confirm,
+      ...(expectedBaseSha ? { expectedBaseSha } : {}),
     });
 
     if (!result.ok) {
       const subcode = result.code;
+      const details = {
+        subcode,
+        stage: result.stage ?? null,
+        pushedSha: result.pushedSha ?? null,
+        remoteSha: result.remoteSha ?? null,
+        prUrl: result.prUrl ?? null,
+        recovery: result.recovery ?? null,
+      };
       if (result.code === 'TOKEN_MISSING') {
-        return sendApiError(res, 503, 'INTERNAL_ERROR', result.message, { details: { subcode } });
+        return sendApiError(res, 503, 'INTERNAL_ERROR', result.message, { details });
       }
       if (result.code === 'NOT_FOUND') {
-        return sendApiError(res, 404, 'NOT_FOUND', result.message, { details: { subcode } });
+        return sendApiError(res, 404, 'NOT_FOUND', result.message, { details });
       }
       if (result.code === 'BAD_INPUT') {
-        return sendApiError(res, 400, 'BAD_REQUEST', result.message, { details: { subcode } });
+        return sendApiError(res, 400, 'BAD_REQUEST', result.message, { details });
       }
-      if (result.code === 'CLEAN_TREE') {
-        return sendApiError(res, 409, 'BAD_REQUEST', result.message, { details: { subcode } });
+      if (result.code === 'CLEAN_TREE' || result.code === 'STALE_PLAN') {
+        return sendApiError(res, 409, 'BAD_REQUEST', result.message, { details });
       }
-      if (result.code === 'PUSH_FAILED' || result.code === 'PR_CREATION_FAILED') {
-        return sendApiError(res, 502, 'INTERNAL_ERROR', result.message, { details: { subcode } });
+      if (result.code === 'PUSH_FAILED' || result.code === 'PR_CREATION_FAILED' || result.code === 'VERIFY_FAILED') {
+        return sendApiError(res, 502, 'INTERNAL_ERROR', result.message, { details });
       }
-      return sendApiError(res, 400, 'BAD_REQUEST', result.message, { details: { subcode } });
+      return sendApiError(res, 400, 'BAD_REQUEST', result.message, { details });
     }
 
     return res.json({
@@ -234,11 +244,13 @@ export function registerGitRepoRoutes(app: Express, deps: GitRepoRouteDeps): voi
       id: result.id,
       plan: result.plan,
       prUrl: result.prUrl ?? null,
+      verified: result.verified ?? false,
+      verification: result.verification ?? null,
       message: result.dryRun
         ? `Dry run — nothing pushed. Would commit ${result.plan.files.length} file(s) to ${result.plan.prBranch} (base ${result.plan.baseBranch}) in ${result.plan.repo}.`
-        : result.prUrl
-          ? `Pushed ${result.plan.files.length} file(s). PR: ${result.prUrl}`
-          : `Pushed ${result.plan.files.length} file(s) to ${result.plan.prBranch} in ${result.plan.repo}. PR creation failed — see details.`,
+        : result.verified
+          ? `Verified: remote ${result.plan.prBranch} matches the pushed commit.${result.prUrl ? ` PR: ${result.prUrl}` : ''}`
+          : `Pushed ${result.plan.files.length} file(s) to ${result.plan.prBranch} in ${result.plan.repo}.`,
     });
   });
 }
