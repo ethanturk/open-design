@@ -201,3 +201,104 @@
   color: var(--accent-strong, #1d1d1f);
   text-decoration: underline;
 }
+
+.git-push-button__stages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.git-push-button__stage {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted, #8a8a8a);
+}
+
+.git-push-button__stage--active {
+  color: var(--text-strong, #1d1d1f);
+  font-weight: 600;
+}
+
+.git-push-button__stage--done {
+  color: var(--green, #1e7a3c);
+}
+
+.git-push-button__stage--failed {
+  color: var(--red, #c03232);
+}
+
+.git-push-button__stage-dot {
+  flex: 0 0 auto;
+  width: 16px;
+  text-align: center;
+}
+
+.git-push-button__warning {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--amber, #8a5a00);
+}
+
+.git-push-button__groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.git-push-button__group-head {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-muted, #8a8a8a);
+}
+
+.git-push-button__more {
+  background: none;
+  border: none;
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--accent-strong, #1d1d1f);
+  text-decoration: underline;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.git-push-button__secondary {
+  align-self: flex-start;
+  padding: 7px 14px;
+  border: 1px solid var(--border-soft, var(--border));
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--text-strong, #1d1d1f);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.git-push-button__success {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--green, #1e7a3c);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.git-push-button__success a {
+  color: var(--accent-strong, #1d1d1f);
+  text-decoration: underline;
+}
+
+.git-push-button__recovery {
+  margin-top: 4px;
+  color: var(--text, inherit);
+}
